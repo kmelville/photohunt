@@ -186,6 +186,14 @@ th { font-size: 14px; color: var(--muted); font-weight: 700; }
 td.n, th.n { text-align: right; }
 .rank { font-family: "Archivo", sans-serif; font-stretch: 62%; font-weight: 900; font-size: 28px; }
 tr.first td { background: color-mix(in srgb, var(--flag) 22%, transparent); }
+tr.team-line { cursor: pointer; }
+.expand { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: none; cursor: pointer; font-weight: 700; color: inherit; min-height: 36px; }
+.chev { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
+.expand[aria-expanded="true"] .chev { transform: rotate(90deg); }
+tr.detail-row > td { background: var(--paper); padding: 6px 8px 16px; }
+table.detail { font-size: 15px; }
+table.detail th, table.detail td { padding: 6px 8px; white-space: nowrap; }
+table.detail tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
 .scroll-x { overflow-x: auto; }
 
 /* Presentation */
@@ -431,26 +439,35 @@ async function refreshAll() {
 function computeScores() {
   const g = S.game;
   const bonus = g.speed_bonus || [];
-  const rows = Object.fromEntries(S.teams.map(t => [t.id, { team: t, found: 0, hunt: 0, votePts: 0, voteCount: 0 }]));
+  const rows = Object.fromEntries(S.teams.map(t => [t.id, { team: t, found: 0, hunt: 0, votePts: 0, voteCount: 0, spots: [] }]));
   for (const loc of S.locations) {
     const subs = S.allSubs.filter(s => s.location_id === loc.id)
       .sort((a, b) => new Date(a.first_submitted_at) - new Date(b.first_submitted_at));
-    subs.forEach((s, i) => {
-      const r = rows[s.team_id]; if (!r) return;
-      const hintsUsed = S.hintUses.filter(u => u.team_id === s.team_id && u.location_id === loc.id).length;
-      r.found += 1;
-      r.hunt += Math.max(0, g.points_found + (bonus[i] || 0) - g.hint_cost * hintsUsed);
-    });
-  }
-  for (const v of S.votes) {
-    const r = rows[v.team_id]; if (!r) continue;
-    r.voteCount += 1; r.votePts += g.points_per_vote;
+    for (const t of S.teams) {
+      const r = rows[t.id];
+      const i = subs.findIndex(s => s.team_id === t.id);
+      const hintsUsed = S.hintUses.filter(u => u.team_id === t.id && u.location_id === loc.id).length;
+      const votes = S.votes.filter(v => v.team_id === t.id && v.location_id === loc.id).length;
+      const d = { loc, found: i >= 0, place: i + 1, time: i >= 0 ? subs[i].first_submitted_at : null,
+                  hintsUsed, votes, base: 0, speed: 0, penalty: 0, hunt: 0, votePts: votes * g.points_per_vote };
+      if (d.found) {
+        d.base = g.points_found;
+        d.speed = bonus[i] || 0;
+        d.penalty = Math.min(g.hint_cost * hintsUsed, d.base + d.speed); // a spot never goes below zero
+        d.hunt = d.base + d.speed - d.penalty;
+        r.found += 1; r.hunt += d.hunt;
+      }
+      d.total = d.hunt + d.votePts;
+      r.voteCount += votes; r.votePts += d.votePts;
+      r.spots.push(d);
+    }
   }
   const list = Object.values(rows).map(r => ({ ...r, total: r.hunt + r.votePts })).sort((a, b) => b.total - a.total);
   let rank = 0, prev = null;
   list.forEach((r, i) => { if (r.total !== prev) { rank = i + 1; prev = r.total; } r.rank = rank; });
   return list;
 }
+const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
 /* ---------- actions ---------- */
 async function joinTeam(code) {
@@ -696,7 +713,7 @@ function viewVoting() {
           h('button', { class: 'vote-hit', type: 'button', 'aria-pressed': picked ? 'true' : 'false',
               'aria-label': `Vote for ${team.name}`, onclick: () => vote(loc.id, s.team_id) },
             h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`, loading: 'lazy' }),
-            h('div', { class: 'who' }, dot(team.color), team.name, picked ? ' ✓ Your vote' : '')),
+            h('div', { class: 'who' }, dot(team.color), team.name, picked ? ' ✓' : '')),
           h('button', { class: 'zoom', type: 'button', 'aria-label': `See ${team.name}’s photo full size`,
               onclick: () => openLightbox(publicUrl(s.photo_path), `${team.name}: ${loc.name}`) }, zoomIcon()));
       })) : h('p', { class: 'muted' }, 'No team found this one.')
@@ -705,21 +722,57 @@ function viewVoting() {
   return out;
 }
 
+function spotDetail(r) {
+  const dash = h('span', { class: 'muted' }, '–');
+  const sum = (k) => r.spots.reduce((n, d) => n + d[k], 0);
+  return h('div', { class: 'scroll-x' }, h('table', { class: 'detail' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Spot'), h('th', {}, 'Found'), h('th', { class: 'n' }, 'Spot pts'), h('th', { class: 'n' }, 'Speed bonus'),
+      h('th', { class: 'n' }, 'Hints'), h('th', { class: 'n' }, 'Votes'), h('th', { class: 'n' }, 'Total'))),
+    h('tbody', {}, r.spots.map(d => h('tr', {},
+      h('td', {}, d.loc.name),
+      h('td', {}, d.found ? `${ordinal(d.place)} at ${fmtTime(d.time)}` : h('span', { class: 'muted' }, 'Not found')),
+      h('td', { class: 'n' }, d.found ? d.base : dash.cloneNode(true)),
+      h('td', { class: 'n' }, d.speed ? `+${d.speed}` : dash.cloneNode(true)),
+      h('td', { class: 'n' }, d.hintsUsed ? (d.found ? `${d.hintsUsed} (−${d.penalty})` : `${d.hintsUsed} (no cost)`) : dash.cloneNode(true)),
+      h('td', { class: 'n' }, d.votes ? `${d.votes} (+${d.votePts})` : '0'),
+      h('td', { class: 'n' }, h('strong', {}, d.total))
+    ))),
+    h('tfoot', {}, h('tr', {},
+      h('td', {}, h('strong', {}, 'Total')), h('td', {}, `${r.found} of ${r.spots.length} found`),
+      h('td', { class: 'n' }, sum('base')), h('td', { class: 'n' }, `+${sum('speed')}`),
+      h('td', { class: 'n' }, sum('penalty') ? `−${sum('penalty')}` : '0'),
+      h('td', { class: 'n' }, `+${r.votePts}`), h('td', { class: 'n' }, h('strong', {}, r.total))))
+  ));
+}
+
 function leaderboard() {
   const rows = computeScores();
-  return h('div', { class: 'scroll-x' }, h('table', {},
-    h('thead', {}, h('tr', {},
-      h('th', {}, '#'), h('th', {}, 'Team'), h('th', { class: 'n' }, 'Spots found'),
-      h('th', { class: 'n' }, 'Hunt points'), h('th', { class: 'n' }, 'Votes'), h('th', { class: 'n' }, 'Total'))),
-    h('tbody', {}, rows.map(r => h('tr', { class: r.rank === 1 ? 'first' : '' },
-      h('td', { class: 'rank' }, r.rank),
-      h('td', {}, h('span', { class: 'row', style: 'gap:8px' }, dot(r.team.color), h('strong', {}, r.team.name))),
-      h('td', { class: 'n' }, r.found),
-      h('td', { class: 'n' }, r.hunt),
-      h('td', { class: 'n' }, `${r.voteCount} (${r.votePts} pts)`),
-      h('td', { class: 'n' }, h('strong', {}, r.total))
-    )))
-  ));
+  S.expanded = S.expanded || {};
+  return h('div', {},
+    h('p', { class: 'muted small' }, 'Tap a team to see its points spot by spot.'),
+    h('div', { class: 'scroll-x' }, h('table', {},
+      h('thead', {}, h('tr', {},
+        h('th', {}, '#'), h('th', {}, 'Team'), h('th', { class: 'n' }, 'Spots found'),
+        h('th', { class: 'n' }, 'Hunt points'), h('th', { class: 'n' }, 'Votes'), h('th', { class: 'n' }, 'Total'))),
+      h('tbody', {}, rows.map(r => {
+        const open = !!S.expanded[r.team.id];
+        const toggle = () => { S.expanded[r.team.id] = !open; render(); };
+        return [
+          h('tr', { class: (r.rank === 1 ? 'first ' : '') + 'team-line', onclick: toggle },
+            h('td', { class: 'rank' }, r.rank),
+            h('td', {}, h('button', { class: 'expand', type: 'button', 'aria-expanded': open ? 'true' : 'false',
+                onclick: e => { e.stopPropagation(); toggle(); } },
+              h('span', { class: 'chev', 'aria-hidden': 'true' }, '▸'), dot(r.team.color), r.team.name)),
+            h('td', { class: 'n' }, r.found),
+            h('td', { class: 'n' }, r.hunt),
+            h('td', { class: 'n' }, `${r.voteCount} (${r.votePts} pts)`),
+            h('td', { class: 'n' }, h('strong', {}, r.total))),
+          open ? h('tr', { class: 'detail-row' }, h('td', { colspan: '6' }, spotDetail(r))) : null
+        ];
+      }))
+    ))
+  );
 }
 
 function viewResults() {
