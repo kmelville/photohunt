@@ -155,13 +155,30 @@ p { margin: 0 0 12px; max-width: 62ch; }
 .vote-spot { margin-bottom: 32px; }
 .vote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .vote-card {
-  display: block; width: 100%; padding: 6px; text-align: left; cursor: pointer;
-  background: var(--sheet); border: 2px solid var(--line); border-radius: 4px;
+  position: relative; display: block; width: 100%; padding: 6px; text-align: left; cursor: pointer;
+  background: var(--sheet); border: 2px solid var(--line); border-radius: 4px; color: inherit; text-decoration: none;
 }
-.vote-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+/* Show whole photos, portrait or landscape, in a same-size box */
+.vote-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--paper); border-radius: 2px; }
+.vote-hit { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
+.vote-card.own { opacity: .6; cursor: default; }
+.vote-card.own .vote-hit { cursor: default; }
+.zoom {
+  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%;
+  border: 0; background: rgba(10, 14, 20, .65); color: #fff; display: grid; place-items: center; cursor: pointer;
+}
+.zoom svg { width: 20px; height: 20px; }
+.plainbtn { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.lightbox {
+  position: fixed; inset: 0; z-index: 50; background: rgba(5, 8, 12, .94); color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.lightbox img { max-width: 100%; max-height: calc(100% - 72px); object-fit: contain; }
+.lightbox .cap { font-weight: 700; text-align: center; }
+.lightbox .close { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; }
 .vote-card .who { display: flex; gap: 6px; align-items: center; font-weight: 700; margin-top: 6px; font-size: 15px; }
 .vote-card.picked { border-color: var(--flag); box-shadow: inset 0 0 0 3px var(--flag); }
-.vote-card[disabled] { cursor: default; opacity: .6; }
 .orig-thumb { width: 100%; max-width: 360px; border-radius: 4px; margin-bottom: 10px; }
 
 /* Leaderboard */
@@ -183,7 +200,7 @@ tr.first td { background: color-mix(in srgb, var(--flag) 22%, transparent); }
 @media (max-width: 800px) { .show .stage { grid-template-columns: 1fr; } }
 .show .orig-big { width: 100%; max-height: 72vh; object-fit: contain; background: #000; border-radius: 6px; }
 .show .recs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; align-content: start; }
-.show .rec img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; }
+.show .rec img { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: #000; border-radius: 4px; cursor: zoom-in; }
 .show .rec .who { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 20px; margin-top: 6px; }
 .show .votes { margin-left: auto; font-family: "Archivo", sans-serif; font-weight: 800; }
 .show .nav { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
@@ -299,6 +316,24 @@ function toast(msg, bad = false) {
   document.body.append(t);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), 3500);
+}
+
+/* ---------- full-size photo popup ---------- */
+function zoomIcon() {
+  const s = h('span', { 'aria-hidden': 'true' });
+  s.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+  return s;
+}
+function closeLightbox() { document.querySelectorAll('.lightbox').forEach(el => el.remove()); }
+function openLightbox(src, caption) {
+  closeLightbox();
+  const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': caption,
+      onclick: e => { if (e.target === e.currentTarget || e.target.tagName === 'IMG') closeLightbox(); } },
+    h('button', { class: 'btn ghost close', type: 'button', style: 'color:#fff;border-color:#fff', onclick: closeLightbox }, 'Close'),
+    h('img', { src, alt: caption }),
+    h('div', { class: 'cap' }, caption));
+  document.body.append(box);
+  box.querySelector('.close').focus();
 }
 
 /* ---------- state ---------- */
@@ -662,7 +697,7 @@ function viewVoting() {
   const votable = S.locations.filter(l => S.allSubs.some(s => s.location_id === l.id && s.team_id !== S.voterTeam)).length;
   out.push(h('div', { class: 'panel' },
     h('h2', {}, 'Vote for the best recreation of each spot'),
-    h('p', {}, `You’ve voted on ${voted} of ${votable} spots. Tap a photo to vote; tap another to change your vote.`),
+    h('p', {}, `You’ve voted on ${voted} of ${votable} spots. Tap a photo to vote; tap another to change your vote. Use the corner icon to see a photo full size.`),
     h('p', { class: 'muted small' }, 'Voting as a member of ', h('strong', {}, mine.name), '. ',
       h('button', { class: 'linkish', onclick: () => { S.voterTeam = null; store.del('ph_voter_team'); render(); } }, 'Change team'))
   ));
@@ -670,15 +705,21 @@ function viewVoting() {
     const subs = S.allSubs.filter(s => s.location_id === loc.id);
     out.push(h('section', { class: 'vote-spot' },
       h('h2', {}, `${i + 1}. ${loc.name}`),
-      h('img', { class: 'orig-thumb', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' }),
+      h('button', { class: 'plainbtn', type: 'button', 'aria-label': `See the original photo for ${loc.name} full size`,
+          onclick: () => openLightbox(publicUrl(loc.photo_path), `Original: ${loc.name}`) },
+        h('img', { class: 'orig-thumb', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' })),
       subs.length ? h('div', { class: 'vote-grid' }, subs.map(s => {
         const team = S.teams.find(t => t.id === s.team_id) || { name: 'Unknown', color: '#888' };
         const own = s.team_id === S.voterTeam;
         const picked = S.myVotes[loc.id] === s.team_id;
-        return h('button', { class: 'vote-card' + (picked ? ' picked' : ''), disabled: own, 'aria-pressed': picked ? 'true' : 'false',
-            onclick: own ? null : () => vote(loc.id, s.team_id) },
-          h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`, loading: 'lazy' }),
-          h('div', { class: 'who' }, dot(team.color), team.name, own ? ' (yours)' : '', picked ? ' ✓' : ''));
+        return h('div', { class: 'vote-card' + (picked ? ' picked' : '') + (own ? ' own' : '') },
+          h('button', { class: 'vote-hit', type: 'button', disabled: own, 'aria-pressed': picked ? 'true' : 'false',
+              'aria-label': own ? `${team.name} (your team)` : `Vote for ${team.name}`,
+              onclick: own ? null : () => vote(loc.id, s.team_id) },
+            h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`, loading: 'lazy' }),
+            h('div', { class: 'who' }, dot(team.color), team.name, own ? ' (yours)' : '', picked ? ' ✓ Your vote' : '')),
+          h('button', { class: 'zoom', type: 'button', 'aria-label': `See ${team.name}’s photo full size`,
+              onclick: () => openLightbox(publicUrl(s.photo_path), `${team.name}: ${loc.name}`) }, zoomIcon()));
       })) : h('p', { class: 'muted' }, 'No team found this one.')
     ));
   });
@@ -744,7 +785,8 @@ function viewShow() {
       h('div', { class: 'recs' }, subs.length ? subs.map(s => {
         const team = S.teams.find(t => t.id === s.team_id) || { name: 'Unknown', color: '#888' };
         return h('div', { class: 'rec' },
-          h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation` }),
+          h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`,
+            onclick: () => openLightbox(publicUrl(s.photo_path), `${team.name}: ${loc.name}`) }),
           h('div', { class: 'who' }, dot(team.color), team.name,
             g.phase === 'results' ? h('span', { class: 'votes' }, `${counts[s.team_id] || 0} vote${counts[s.team_id] === 1 ? '' : 's'}`) : null));
       }) : h('p', { style: 'font-size:24px' }, 'No team found this one.'))
@@ -1259,6 +1301,7 @@ async function poll() {
 
 window.addEventListener('hashchange', async () => { S.slide = 0; S.openSpot = null; await poll(); render(); });
 window.addEventListener('keydown', e => {
+  if (document.querySelector('.lightbox')) { if (e.key === 'Escape') closeLightbox(); return; }
   if (e.key === 'Escape' && S.openSpot) { S.openSpot = null; render(); }
   if (route() === 'show' && S.game && (S.game.phase === 'voting' || S.game.phase === 'results')) {
     const slides = S.locations.length + 1;
