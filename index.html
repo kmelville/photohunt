@@ -892,13 +892,18 @@ function hintCard(x) {
 function initHintMaps() {
   if (!window.L) return;
   document.querySelectorAll('.hintmap[data-hintmap]').forEach(el => {
-    const lat = +el.dataset.lat, lng = +el.dataset.lng, r = +el.dataset.r;
-    const m = L.map(el, { scrollWheelZoom: false });
-    tiles(m);
-    el._map = m;
-    el._circle = L.circle([lat, lng], { radius: r, color: '#b07d00', weight: 3, fillColor: '#f2b705', fillOpacity: 0.22 }).addTo(m);
-    m.fitBounds(el._circle.getBounds(), { padding: [16, 16] });
-    setTimeout(() => { m.invalidateSize(); m.fitBounds(el._circle.getBounds(), { padding: [16, 16] }); }, 250);
+    try {
+      const lat = +el.dataset.lat, lng = +el.dataset.lng, r = +el.dataset.r;
+      // Work out the circle's bounds without the map, and set the view
+      // before adding layers (Leaflet can't measure a circle until then)
+      el._bounds = L.latLng(lat, lng).toBounds(r * 2);
+      const m = L.map(el, { scrollWheelZoom: false });
+      m.fitBounds(el._bounds, { padding: [16, 16] });
+      tiles(m);
+      el._map = m;
+      L.circle([lat, lng], { radius: r, color: '#b07d00', weight: 3, fillColor: '#f2b705', fillOpacity: 0.22 }).addTo(m);
+      setTimeout(() => { m.invalidateSize(); m.fitBounds(el._bounds, { padding: [16, 16] }); }, 250);
+    } catch (e) { console.warn('Hint map failed', e); }
   });
 }
 
@@ -909,7 +914,7 @@ function showMe(el) {
     const ll = [p.coords.latitude, p.coords.longitude];
     if (el._me) el._me.setLatLng(ll);
     else el._me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(el._map);
-    el._map.fitBounds(el._circle.getBounds().extend(ll), { padding: [20, 20] });
+    el._map.fitBounds(L.latLngBounds(el._bounds.getSouthWest(), el._bounds.getNorthEast()).extend(ll), { padding: [20, 20] });
   }, () => toast('Location is off. Allow location access for this site to see where you are.', true),
   { enableHighAccuracy: true, timeout: 10000 });
 }
