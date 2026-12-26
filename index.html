@@ -1,0 +1,877 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Photo Hunt</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #eef1f3;
+  --sheet: #ffffff;
+  --ink: #17202b;
+  --muted: #5b6672;
+  --line: #c9d0d6;
+  --route: #0f6e6e;
+  --route-ink: #ffffff;
+  --flag: #f2b705;
+  --flag-ink: #17202b;
+  --danger: #b3261e;
+  color-scheme: light;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #10161d;
+    --sheet: #18212b;
+    --ink: #e8edf1;
+    --muted: #9aa6b2;
+    --line: #2d3946;
+    --route: #4fb3b3;
+    --route-ink: #0c1a1a;
+    --flag: #f2b705;
+    --flag-ink: #17202b;
+    --danger: #ff8a80;
+    color-scheme: dark;
+  }
+}
+*, *::before, *::after { box-sizing: inherit; }
+html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.5 "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+img { max-width: 100%; display: block; }
+a { color: var(--route); }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--flag); outline-offset: 2px; }
+
+.wrap { max-width: 980px; margin: 0 auto; padding: 16px 16px 48px; }
+
+/* Header */
+.top {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px 0 12px; border-bottom: 2px solid var(--ink); margin-bottom: 18px;
+}
+.brand {
+  font-family: "Archivo", sans-serif; font-stretch: 75%; font-weight: 900;
+  font-size: 30px; line-height: 1; letter-spacing: -0.01em; margin: 0; flex: 1 1 auto;
+}
+.chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 10px 4px 6px; border-radius: 999px; background: var(--sheet);
+  border: 1px solid var(--line); font-weight: 700; font-size: 15px;
+}
+.dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+
+/* Status strip */
+.strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 1px; background: var(--line); border: 1px solid var(--line); margin-bottom: 20px;
+}
+.strip > div { background: var(--sheet); padding: 10px 14px; }
+.strip .k { font-size: 14px; color: var(--muted); }
+.strip .v {
+  font-family: "Archivo", sans-serif; font-stretch: 85%; font-weight: 800;
+  font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums;
+}
+
+h2 {
+  font-family: "Archivo", sans-serif; font-stretch: 85%; font-weight: 800;
+  font-size: 24px; line-height: 1.15; margin: 24px 0 10px;
+}
+p { margin: 0 0 12px; max-width: 62ch; }
+.muted { color: var(--muted); }
+.small { font-size: 15px; }
+
+/* Spot grid: contact-sheet frames */
+.grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px;
+}
+.frame {
+  position: relative; display: block; width: 100%; text-align: left; cursor: pointer;
+  background: var(--sheet); border: 1px solid var(--line); padding: 6px 6px 10px; border-radius: 3px;
+}
+.frame img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); }
+.frame .num {
+  font-family: "Archivo", sans-serif; font-stretch: 62%; font-weight: 900;
+  font-size: 34px; line-height: 1; margin-top: 8px;
+}
+.frame .meta { font-size: 14px; color: var(--muted); }
+.frame.found { border-color: var(--flag); box-shadow: inset 0 0 0 2px var(--flag); }
+.tag {
+  position: absolute; top: 12px; right: 12px; background: var(--flag); color: var(--flag-ink);
+  font-weight: 700; font-size: 14px; padding: 2px 8px; border-radius: 2px;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 10px 18px; border-radius: 6px; border: 2px solid var(--route);
+  background: var(--route); color: var(--route-ink); font-weight: 700; cursor: pointer; text-decoration: none;
+}
+.btn.ghost { background: transparent; color: var(--route); }
+.btn.flag { background: var(--flag); border-color: var(--flag); color: var(--flag-ink); }
+.btn.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+.btn[disabled] { opacity: .45; cursor: not-allowed; }
+.btn.block { width: 100%; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.linkish { background: none; border: 0; padding: 0; color: var(--route); text-decoration: underline; cursor: pointer; font-size: 15px; }
+
+/* Forms */
+.field { display: grid; gap: 6px; margin-bottom: 14px; max-width: 360px; }
+.field label { font-weight: 700; }
+.field input {
+  min-height: 52px; padding: 10px 14px; border: 2px solid var(--line); border-radius: 6px;
+  background: var(--sheet); font-size: 22px; letter-spacing: .08em; text-transform: uppercase;
+}
+.field input.plain { letter-spacing: normal; text-transform: none; font-size: 17px; }
+.err { color: var(--danger); font-weight: 700; }
+
+.panel { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 18px; margin-bottom: 18px; }
+.panel h2:first-child { margin-top: 0; }
+
+/* Spot sheet */
+.sheet-back { position: fixed; inset: 0; background: rgba(10, 14, 20, .6); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+.sheet {
+  background: var(--paper); width: 100%; max-width: 720px; max-height: 92vh; overflow: auto;
+  border-radius: 14px 14px 0 0; padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 760px) { .sheet-back { align-items: center; } .sheet { border-radius: 10px; } }
+.sheet .orig { width: 100%; max-height: 52vh; object-fit: contain; background: #000; border-radius: 4px; }
+.hint { border-left: 4px solid var(--flag); background: var(--sheet); padding: 10px 12px; margin-bottom: 8px; }
+.hint .lvl { font-size: 14px; color: var(--muted); }
+.mine { width: 100%; max-width: 320px; border: 3px solid var(--flag); border-radius: 4px; }
+
+/* Voting */
+.vote-spot { margin-bottom: 32px; }
+.vote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.vote-card {
+  display: block; width: 100%; padding: 6px; text-align: left; cursor: pointer;
+  background: var(--sheet); border: 2px solid var(--line); border-radius: 4px;
+}
+.vote-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.vote-card .who { display: flex; gap: 6px; align-items: center; font-weight: 700; margin-top: 6px; font-size: 15px; }
+.vote-card.picked { border-color: var(--flag); box-shadow: inset 0 0 0 3px var(--flag); }
+.vote-card[disabled] { cursor: default; opacity: .6; }
+.orig-thumb { width: 100%; max-width: 360px; border-radius: 4px; margin-bottom: 10px; }
+
+/* Leaderboard */
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+th { font-size: 14px; color: var(--muted); font-weight: 700; }
+td.n, th.n { text-align: right; }
+.rank { font-family: "Archivo", sans-serif; font-stretch: 62%; font-weight: 900; font-size: 28px; }
+tr.first td { background: color-mix(in srgb, var(--flag) 22%, transparent); }
+.scroll-x { overflow-x: auto; }
+
+/* Presentation */
+.show { min-height: 100vh; padding: 24px clamp(16px, 3vw, 48px); display: flex; flex-direction: column; }
+.show .title {
+  font-family: "Archivo", sans-serif; font-stretch: 62%; font-weight: 900;
+  font-size: clamp(48px, 8vw, 120px); line-height: .9; margin: 0 0 18px;
+}
+.show .stage { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 24px; flex: 1; }
+@media (max-width: 800px) { .show .stage { grid-template-columns: 1fr; } }
+.show .orig-big { width: 100%; max-height: 72vh; object-fit: contain; background: #000; border-radius: 6px; }
+.show .recs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; align-content: start; }
+.show .rec img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; }
+.show .rec .who { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 20px; margin-top: 6px; }
+.show .votes { margin-left: auto; font-family: "Archivo", sans-serif; font-weight: 800; }
+.show .nav { display: flex; gap: 10px; align-items: center; margin-top: 18px; }
+.show .big-clock {
+  font-family: "Archivo", sans-serif; font-stretch: 62%; font-weight: 900;
+  font-size: clamp(80px, 22vw, 320px); line-height: 1; font-variant-numeric: tabular-nums;
+}
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  background: var(--ink); color: var(--paper); padding: 12px 18px; border-radius: 8px; z-index: 40;
+  max-width: calc(100% - 32px); font-weight: 700;
+}
+.toast.bad { background: var(--danger); color: #fff; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sheet { animation: rise .18s ease-out; }
+  @keyframes rise { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+/* ===================================================================
+   CONFIG — paste your Supabase project URL and public (anon or
+   publishable) key here. Both are safe to put in a public page.
+   =================================================================== */
+const CONFIG = {
+  SUPABASE_URL: 'https://YOUR-PROJECT-ID.supabase.co',
+  SUPABASE_KEY: 'YOUR-ANON-OR-PUBLISHABLE-KEY',
+  BUCKET: 'photos',
+  POLL_SECONDS: 15
+};
+
+/* ---------- small utilities ---------- */
+const mem = {};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { mem[k] = v; } },
+  del(k) { try { localStorage.removeItem(k); } catch { delete mem[k]; } }
+};
+function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+  });
+}
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+const safeColor = c => /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#888888';
+const dot = color => h('span', { class: 'dot', style: `background:${safeColor(color)}` });
+const safeHttps = u => (typeof u === 'string' && u.startsWith('https://')) ? u : null;
+function fmtClock(ms) {
+  if (ms <= 0) return '0:00';
+  const s = Math.floor(ms / 1000), hh = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60;
+  return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+}
+const fmtTime = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function errMsg(e) { return (e && (e.message || e.error_description)) || 'Something went wrong. Check your connection and try again.'; }
+
+let toastTimer;
+function toast(msg, bad = false) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = h('div', { class: 'toast' + (bad ? ' bad' : ''), role: 'status' }, msg);
+  document.body.append(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 3500);
+}
+
+/* ---------- state ---------- */
+const configured = !CONFIG.SUPABASE_URL.includes('YOUR-PROJECT') && !CONFIG.SUPABASE_KEY.startsWith('YOUR-');
+const sb = configured && window.supabase ? window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY) : null;
+
+const S = {
+  game: null, locations: [], teams: [], hintLevels: {},
+  team: JSON.parse(store.get('ph_team') || 'null'),
+  voterId: store.get('ph_voter') || (() => { const id = uuid(); store.set('ph_voter', id); return id; })(),
+  voterTeam: Number(store.get('ph_voter_team')) || null,
+  mySubs: {}, myHints: [], myVotes: {},
+  allSubs: [], hintUses: [], votes: [],
+  openSpot: null, uploading: false,
+  slide: 0, adminPin: null, admin: null,
+  lastSig: ''
+};
+if (S.team && !S.voterTeam) S.voterTeam = S.team.id;
+
+const publicUrl = path => sb.storage.from(CONFIG.BUCKET).getPublicUrl(path).data.publicUrl;
+const route = () => (location.hash || '').replace(/^#\/?/, '');
+
+/* ---------- data ---------- */
+async function loadGame() {
+  const { data, error } = await sb.from('game')
+    .select('id,title,phase,hunt_started_at,hunt_ends_at,hint_interval_min,points_found,speed_bonus,hint_cost,points_per_vote')
+    .eq('id', 1).maybeSingle();
+  if (error) throw error;
+  S.game = data;
+}
+async function loadBasics() {
+  const [locs, teams, levels] = await Promise.all([
+    sb.from('locations').select('id,sort,name,photo_path').order('sort').order('id'),
+    sb.from('teams').select('id,name,color').order('id'),
+    sb.rpc('hint_levels')
+  ]);
+  if (locs.error) throw locs.error;
+  if (teams.error) throw teams.error;
+  S.locations = locs.data || [];
+  S.teams = teams.data || [];
+  S.hintLevels = levels.data || {};
+}
+async function loadMine() {
+  if (!S.team) return;
+  const [subs, hints] = await Promise.all([
+    sb.rpc('my_submissions', { p_code: S.team.code }),
+    sb.rpc('my_hints', { p_code: S.team.code })
+  ]);
+  if (subs.error) {
+    if (/Unknown team/.test(subs.error.message)) { leaveTeam(); return; }
+    throw subs.error;
+  }
+  S.mySubs = Object.fromEntries((subs.data || []).map(s => [s.location_id, s]));
+  S.myHints = hints.data || [];
+}
+async function loadReveal() {
+  const subs = await sb.from('submissions').select('team_id,location_id,photo_path,first_submitted_at');
+  S.allSubs = subs.data || [];
+  if (S.game.phase === 'results') {
+    const [hu, v] = await Promise.all([
+      sb.from('hint_uses').select('team_id,location_id,level'),
+      sb.from('votes').select('team_id,location_id')
+    ]);
+    S.hintUses = hu.data || [];
+    S.votes = v.data || [];
+  }
+}
+async function loadMyVotes() {
+  const { data } = await sb.rpc('my_votes', { p_voter: S.voterId });
+  S.myVotes = Object.fromEntries((data || []).map(v => [v.location_id, v.team_id]));
+}
+async function loadAdmin() {
+  if (!S.adminPin) return;
+  const { data, error } = await sb.rpc('admin_status', { p_pin: S.adminPin });
+  if (error) { S.adminPin = null; S.admin = null; throw error; }
+  S.admin = data;
+}
+
+async function refreshAll() {
+  await loadGame();
+  if (!S.game) return;
+  await loadBasics();
+  const r = route();
+  const p = S.game.phase;
+  if (r === 'admin') await loadAdmin();
+  else if (r === 'show') { if (p === 'voting' || p === 'results') await loadReveal(); }
+  else {
+    if (p === 'hunt' || p === 'setup') await loadMine();
+    if (p === 'voting') { await loadReveal(); await loadMyVotes(); }
+    if (p === 'results') await loadReveal();
+  }
+}
+
+/* ---------- scoring ---------- */
+function computeScores() {
+  const g = S.game;
+  const bonus = g.speed_bonus || [];
+  const rows = Object.fromEntries(S.teams.map(t => [t.id, { team: t, found: 0, hunt: 0, votePts: 0, voteCount: 0 }]));
+  for (const loc of S.locations) {
+    const subs = S.allSubs.filter(s => s.location_id === loc.id)
+      .sort((a, b) => new Date(a.first_submitted_at) - new Date(b.first_submitted_at));
+    subs.forEach((s, i) => {
+      const r = rows[s.team_id]; if (!r) return;
+      const hintsUsed = S.hintUses.filter(u => u.team_id === s.team_id && u.location_id === loc.id).length;
+      r.found += 1;
+      r.hunt += Math.max(0, g.points_found + (bonus[i] || 0) - g.hint_cost * hintsUsed);
+    });
+  }
+  for (const v of S.votes) {
+    const r = rows[v.team_id]; if (!r) continue;
+    r.voteCount += 1; r.votePts += g.points_per_vote;
+  }
+  const list = Object.values(rows).map(r => ({ ...r, total: r.hunt + r.votePts })).sort((a, b) => b.total - a.total);
+  let rank = 0, prev = null;
+  list.forEach((r, i) => { if (r.total !== prev) { rank = i + 1; prev = r.total; } r.rank = rank; });
+  return list;
+}
+
+/* ---------- actions ---------- */
+async function joinTeam(code) {
+  const { data, error } = await sb.rpc('join_team', { p_code: code });
+  if (error) throw error;
+  S.team = { ...data, code: code.trim().toUpperCase() };
+  S.voterTeam = data.id;
+  store.set('ph_team', JSON.stringify(S.team));
+  store.set('ph_voter_team', String(data.id));
+  await loadMine();
+}
+function leaveTeam() {
+  S.team = null; S.mySubs = {}; S.myHints = [];
+  store.del('ph_team');
+}
+
+async function compress(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const max = 1600, w = img.naturalWidth, ht = img.naturalHeight;
+    const scale = Math.min(1, max / Math.max(w, ht));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * scale); c.height = Math.round(ht * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    return blob ? { blob, ext: 'jpg', type: 'image/jpeg' } : null;
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
+}
+
+async function submitPhoto(loc, file) {
+  S.uploading = true; render();
+  try {
+    let out = await compress(file);
+    if (!out) { // couldn't decode in the browser (e.g. some HEIC) — upload as-is
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      out = { blob: file, ext, type: file.type || 'image/jpeg' };
+    }
+    const path = `submissions/${S.team.id}/${loc.id}-${Date.now()}.${out.ext}`;
+    const up = await sb.storage.from(CONFIG.BUCKET).upload(path, out.blob, { contentType: out.type, upsert: false });
+    if (up.error) throw up.error;
+    const { data, error } = await sb.rpc('submit_photo', { p_code: S.team.code, p_location: loc.id, p_path: path });
+    if (error) throw error;
+    S.mySubs[loc.id] = data;
+    toast(`Photo submitted for ${loc.name}.`);
+  } catch (e) { toast(errMsg(e), true); }
+  S.uploading = false; render();
+}
+
+async function useHint(loc) {
+  try {
+    const { data, error } = await sb.rpc('use_hint', { p_code: S.team.code, p_location: loc.id });
+    if (error) throw error;
+    S.myHints.push(data);
+    toast(`Hint ${data.level} unlocked for ${loc.name}.`);
+  } catch (e) { toast(errMsg(e), true); }
+  render();
+}
+
+async function vote(locId, teamId) {
+  const prev = S.myVotes[locId];
+  S.myVotes[locId] = teamId; render();
+  const { error } = await sb.rpc('cast_vote', { p_voter: S.voterId, p_voter_team: S.voterTeam, p_location: locId, p_team: teamId });
+  if (error) { S.myVotes[locId] = prev; toast(errMsg(error), true); render(); }
+}
+
+async function adminPhase(phase, minutes = null) {
+  const { error } = await sb.rpc('admin_set_phase', { p_pin: S.adminPin, p_phase: phase, p_minutes: minutes });
+  if (error) { toast(errMsg(error), true); return; }
+  await refreshAll(); render();
+  toast('Game updated.');
+}
+
+/* ---------- timers ---------- */
+function huntTimes() {
+  const g = S.game, now = Date.now();
+  const start = g.hunt_started_at ? new Date(g.hunt_started_at).getTime() : null;
+  const end = g.hunt_ends_at ? new Date(g.hunt_ends_at).getTime() : null;
+  const intervalMs = g.hint_interval_min * 60000;
+  const earned = start ? Math.max(0, Math.floor((now - start) / intervalMs)) : 0;
+  const nextIn = start ? intervalMs - ((now - start) % intervalMs) : null;
+  return { left: end ? end - now : null, earned, available: Math.max(0, earned - S.myHints.length), nextIn };
+}
+function tick() {
+  if (!S.game) return;
+  const t = huntTimes();
+  document.querySelectorAll('[data-clock]').forEach(el => {
+    const k = el.dataset.clock;
+    if (k === 'left') el.textContent = t.left == null ? 'No limit' : fmtClock(t.left);
+    if (k === 'next') el.textContent = t.nextIn == null ? '–' : fmtClock(t.nextIn);
+    if (k === 'tokens') el.textContent = t.available;
+  });
+  // A new token arrived: refresh hint buttons inside an open spot
+  if (S.game.phase === 'hunt' && t.available !== S._lastAvail) {
+    const changed = S._lastAvail != null;
+    S._lastAvail = t.available;
+    if (changed && !S.uploading) render();
+  }
+}
+
+/* ---------- views ---------- */
+function header(extra) {
+  return h('header', { class: 'top' },
+    h('h1', { class: 'brand' }, S.game?.title || 'Photo Hunt'),
+    extra || null,
+    S.team && route() === '' ? h('span', { class: 'chip' }, dot(S.team.color), S.team.name) : null
+  );
+}
+
+function joinForm(note) {
+  let err = '';
+  const input = h('input', { id: 'code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: '16', required: true });
+  const errEl = h('p', { class: 'err', role: 'alert' });
+  const btn = h('button', { class: 'btn', type: 'submit' }, 'Join team');
+  return h('form', { class: 'panel', onsubmit: async e => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      btn.disabled = true; errEl.textContent = '';
+      try { await joinTeam(input.value); render(); }
+      catch (ex) { errEl.textContent = errMsg(ex); btn.disabled = false; }
+    } },
+    h('h2', {}, 'Join your team'),
+    note ? h('p', { class: 'muted' }, note) : null,
+    h('div', { class: 'field' }, h('label', { for: 'code' }, 'Team code'), input),
+    errEl, btn
+  );
+}
+
+function viewPlayer() {
+  const g = S.game;
+  const app = [header()];
+  if (g.phase === 'setup') {
+    if (!S.team) app.push(joinForm('Your organizer will give each team a code.'));
+    else app.push(h('div', { class: 'panel' },
+      h('h2', {}, 'You’re in. The hunt hasn’t started yet.'),
+      h('p', {}, 'Keep this page open. It switches to the photos as soon as the hunt begins.'),
+      h('button', { class: 'linkish', onclick: () => { leaveTeam(); render(); } }, 'Switch team')));
+    return app;
+  }
+  if (g.phase === 'hunt') {
+    if (!S.team) { app.push(joinForm('Enter your team code to see the photos.')); return app; }
+    return app.concat(viewHunt());
+  }
+  if (g.phase === 'voting') return app.concat(viewVoting());
+  return app.concat(viewResults());
+}
+
+function viewHunt() {
+  const t = huntTimes();
+  const found = Object.keys(S.mySubs).length;
+  const out = [];
+  out.push(h('div', { class: 'strip' },
+    h('div', {}, h('div', { class: 'k' }, 'Time left'), h('div', { class: 'v', 'data-clock': 'left' }, t.left == null ? 'No limit' : fmtClock(t.left))),
+    h('div', {}, h('div', { class: 'k' }, 'Found'), h('div', { class: 'v' }, `${found} of ${S.locations.length}`)),
+    h('div', {}, h('div', { class: 'k' }, 'Hint tokens'), h('div', { class: 'v', 'data-clock': 'tokens' }, t.available)),
+    h('div', {}, h('div', { class: 'k' }, 'Next token in'), h('div', { class: 'v', 'data-clock': 'next' }, fmtClock(t.nextIn)))
+  ));
+  if (!S.locations.length) {
+    out.push(h('p', { class: 'muted' }, 'No spots have been added yet.'));
+    return out;
+  }
+  out.push(h('p', { class: 'muted small' }, 'Tap a photo to see it full size, use a hint, or submit your recreation.'));
+  out.push(h('div', { class: 'grid' }, S.locations.map((loc, i) => {
+    const sub = S.mySubs[loc.id];
+    const used = S.myHints.filter(x => x.location_id === loc.id).length;
+    return h('button', { class: 'frame' + (sub ? ' found' : ''), onclick: () => { S.openSpot = loc.id; render(); } },
+      h('img', { src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' }),
+      sub ? h('span', { class: 'tag' }, 'Found') : null,
+      h('div', { class: 'num' }, i + 1),
+      h('div', { class: 'meta' }, loc.name, used ? `, ${used} hint${used > 1 ? 's' : ''}` : '')
+    );
+  })));
+  if (S.openSpot) out.push(spotSheet(S.locations.find(l => l.id === S.openSpot)));
+  return out;
+}
+
+function spotSheet(loc) {
+  if (!loc) return null;
+  const t = huntTimes();
+  const sub = S.mySubs[loc.id];
+  const hints = S.myHints.filter(x => x.location_id === loc.id).sort((a, b) => a.level - b.level);
+  const maxHints = Number(S.hintLevels[loc.id] || 0);
+  const left = maxHints - hints.length;
+  const close = () => { S.openSpot = null; render(); };
+
+  let hintBtnLabel = 'Use a hint here';
+  let hintDisabled = false;
+  if (sub) { hintDisabled = true; hintBtnLabel = 'Already found'; }
+  else if (left <= 0) { hintDisabled = true; hintBtnLabel = maxHints ? 'No more hints for this spot' : 'No hints for this spot'; }
+  else if (t.available <= 0) { hintDisabled = true; hintBtnLabel = 'No hint tokens yet'; }
+
+  const takeBtn = h('button', { class: 'btn flag block', disabled: S.uploading, onclick: () => {
+      const cam = document.getElementById('camera');
+      cam.value = '';
+      cam.onchange = () => { const f = cam.files && cam.files[0]; if (f) submitPhoto(loc, f); };
+      cam.click();
+    } }, S.uploading ? 'Uploading…' : (sub ? 'Replace our photo' : 'Take our recreation photo'));
+
+  return h('div', { class: 'sheet-back', onclick: e => { if (e.target === e.currentTarget) close(); } },
+    h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': loc.name },
+      h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:10px' },
+        h('h2', { style: 'margin:0' }, loc.name),
+        h('button', { class: 'btn ghost', onclick: close }, 'Close')),
+      h('a', { href: publicUrl(loc.photo_path), target: '_blank', rel: 'noopener' },
+        h('img', { class: 'orig', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}` })),
+      h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Tap the photo to open it full size and zoom in.'),
+
+      h('h2', {}, 'Your recreation'),
+      sub ? h('div', {},
+        h('img', { class: 'mine', src: publicUrl(sub.photo_path), alt: 'Your team’s photo' }),
+        h('p', { class: 'muted small', style: 'margin-top:6px' },
+          `Found at ${fmtTime(sub.first_submitted_at)}. Replacing the photo keeps your original time.`))
+        : h('p', { class: 'muted' }, 'Line up the shot as closely as you can, then take the photo.'),
+      takeBtn,
+
+      h('h2', {}, 'Hints'),
+      hints.length ? hints.map(x => h('div', { class: 'hint' },
+        h('div', { class: 'lvl' }, `Hint ${x.level}`),
+        h('div', {}, x.text),
+        safeHttps(x.map_url) ? h('a', { href: safeHttps(x.map_url), target: '_blank', rel: 'noopener' }, 'Open map') : null
+      )) : h('p', { class: 'muted' }, maxHints ? `This spot has ${maxHints} hint${maxHints > 1 ? 's' : ''}, from vague to specific.` : 'This spot has no hints.'),
+      h('p', { class: 'muted small' }, `Each hint costs ${S.game.hint_cost} points if you find this spot. Your team has `,
+        h('strong', { 'data-clock': 'tokens' }, t.available), ' token(s).'),
+      h('button', { class: 'btn ghost block', disabled: hintDisabled, onclick: () => useHint(loc) }, hintBtnLabel)
+    )
+  );
+}
+
+function viewVoting() {
+  const out = [];
+  if (!S.voterTeam || !S.teams.find(t => t.id === S.voterTeam)) {
+    out.push(h('div', { class: 'panel' },
+      h('h2', {}, 'Which team were you on?'),
+      h('p', { class: 'muted' }, 'You can’t vote for your own team’s photos.'),
+      h('div', { class: 'row' }, S.teams.map(t => h('button', { class: 'btn ghost', onclick: () => {
+        S.voterTeam = t.id; store.set('ph_voter_team', String(t.id)); render();
+      } }, dot(t.color), t.name)))
+    ));
+    return out;
+  }
+  const mine = S.teams.find(t => t.id === S.voterTeam);
+  const voted = Object.keys(S.myVotes).length;
+  const votable = S.locations.filter(l => S.allSubs.some(s => s.location_id === l.id && s.team_id !== S.voterTeam)).length;
+  out.push(h('div', { class: 'panel' },
+    h('h2', {}, 'Vote for the best recreation of each spot'),
+    h('p', {}, `You’ve voted on ${voted} of ${votable} spots. Tap a photo to vote; tap another to change your vote.`),
+    h('p', { class: 'muted small' }, 'Voting as a member of ', h('strong', {}, mine.name), '. ',
+      h('button', { class: 'linkish', onclick: () => { S.voterTeam = null; store.del('ph_voter_team'); render(); } }, 'Change team'))
+  ));
+  S.locations.forEach((loc, i) => {
+    const subs = S.allSubs.filter(s => s.location_id === loc.id);
+    out.push(h('section', { class: 'vote-spot' },
+      h('h2', {}, `${i + 1}. ${loc.name}`),
+      h('img', { class: 'orig-thumb', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' }),
+      subs.length ? h('div', { class: 'vote-grid' }, subs.map(s => {
+        const team = S.teams.find(t => t.id === s.team_id) || { name: 'Unknown', color: '#888' };
+        const own = s.team_id === S.voterTeam;
+        const picked = S.myVotes[loc.id] === s.team_id;
+        return h('button', { class: 'vote-card' + (picked ? ' picked' : ''), disabled: own, 'aria-pressed': picked ? 'true' : 'false',
+            onclick: own ? null : () => vote(loc.id, s.team_id) },
+          h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`, loading: 'lazy' }),
+          h('div', { class: 'who' }, dot(team.color), team.name, own ? ' (yours)' : '', picked ? ' ✓' : ''));
+      })) : h('p', { class: 'muted' }, 'No team found this one.')
+    ));
+  });
+  return out;
+}
+
+function leaderboard() {
+  const rows = computeScores();
+  return h('div', { class: 'scroll-x' }, h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', {}, '#'), h('th', {}, 'Team'), h('th', { class: 'n' }, 'Spots found'),
+      h('th', { class: 'n' }, 'Hunt points'), h('th', { class: 'n' }, 'Votes'), h('th', { class: 'n' }, 'Total'))),
+    h('tbody', {}, rows.map(r => h('tr', { class: r.rank === 1 ? 'first' : '' },
+      h('td', { class: 'rank' }, r.rank),
+      h('td', {}, h('span', { class: 'row', style: 'gap:8px' }, dot(r.team.color), h('strong', {}, r.team.name))),
+      h('td', { class: 'n' }, r.found),
+      h('td', { class: 'n' }, r.hunt),
+      h('td', { class: 'n' }, `${r.voteCount} (${r.votePts} pts)`),
+      h('td', { class: 'n' }, h('strong', {}, r.total))
+    )))
+  ));
+}
+
+function viewResults() {
+  return [h('div', { class: 'panel' }, h('h2', {}, 'Final scores'), leaderboard())];
+}
+
+/* Presentation screen: #show */
+function viewShow() {
+  const g = S.game;
+  const wrap = h('div', { class: 'show' });
+  if (g.phase === 'setup' || g.phase === 'hunt') {
+    const t = huntTimes();
+    wrap.append(
+      h('h1', { class: 'title' }, g.title),
+      g.phase === 'hunt'
+        ? h('div', {}, h('p', { class: 'muted' }, 'Time left in the hunt'), h('div', { class: 'big-clock', 'data-clock': 'left' }, t.left == null ? '—' : fmtClock(t.left)))
+        : h('p', { style: 'font-size:28px' }, 'The hunt starts soon.')
+    );
+    return [wrap];
+  }
+  const slides = S.locations.length + 1;
+  S.slide = Math.max(0, Math.min(S.slide, slides - 1));
+  const go = d => { S.slide = Math.max(0, Math.min(slides - 1, S.slide + d)); render(); };
+  const nav = h('div', { class: 'nav' },
+    h('button', { class: 'btn ghost', onclick: () => go(-1), disabled: S.slide === 0 }, 'Previous'),
+    h('button', { class: 'btn', onclick: () => go(1), disabled: S.slide === slides - 1 }, 'Next'),
+    h('span', { class: 'muted' }, `${S.slide + 1} / ${slides}   (arrow keys work too)`));
+
+  if (S.slide === S.locations.length) {
+    wrap.append(h('h1', { class: 'title' }, 'Final scores'),
+      g.phase === 'results' ? leaderboard() : h('p', { style: 'font-size:28px' }, 'Scores appear when voting closes.'), nav);
+    return [wrap];
+  }
+  const loc = S.locations[S.slide];
+  const subs = S.allSubs.filter(s => s.location_id === loc.id);
+  const counts = {};
+  S.votes.filter(v => v.location_id === loc.id).forEach(v => counts[v.team_id] = (counts[v.team_id] || 0) + 1);
+  wrap.append(
+    h('h1', { class: 'title' }, `${S.slide + 1}. ${loc.name}`),
+    h('div', { class: 'stage' },
+      h('img', { class: 'orig-big', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}` }),
+      h('div', { class: 'recs' }, subs.length ? subs.map(s => {
+        const team = S.teams.find(t => t.id === s.team_id) || { name: 'Unknown', color: '#888' };
+        return h('div', { class: 'rec' },
+          h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation` }),
+          h('div', { class: 'who' }, dot(team.color), team.name,
+            g.phase === 'results' ? h('span', { class: 'votes' }, `${counts[s.team_id] || 0} vote${counts[s.team_id] === 1 ? '' : 's'}`) : null));
+      }) : h('p', { style: 'font-size:24px' }, 'No team found this one.'))
+    ),
+    nav
+  );
+  return [wrap];
+}
+
+/* Admin screen: #admin */
+function viewAdmin() {
+  const out = [header(h('a', { href: '#show', class: 'small' }, 'Open presentation screen'))];
+  if (!S.adminPin || !S.admin) {
+    const input = h('input', { id: 'pin', class: 'plain', type: 'password', inputmode: 'numeric', autocomplete: 'off' });
+    const errEl = h('p', { class: 'err', role: 'alert' });
+    out.push(h('form', { class: 'panel', onsubmit: async e => {
+        e.preventDefault(); errEl.textContent = '';
+        const { data, error } = await sb.rpc('admin_login', { p_pin: input.value });
+        if (error || !data) { errEl.textContent = 'That PIN isn’t right.'; return; }
+        S.adminPin = input.value;
+        try { await loadAdmin(); } catch (ex) { errEl.textContent = errMsg(ex); return; }
+        render();
+      } },
+      h('h2', {}, 'Organizer controls'),
+      h('div', { class: 'field' }, h('label', { for: 'pin' }, 'Admin PIN'), input), errEl,
+      h('button', { class: 'btn', type: 'submit' }, 'Sign in')));
+    return out;
+  }
+  const g = S.game, a = S.admin;
+  const t = huntTimes();
+  const minutes = h('input', { id: 'mins', class: 'plain', type: 'number', min: '1', value: '90', inputmode: 'numeric', style: 'max-width:120px' });
+  const labels = { setup: 'Setup (waiting to start)', hunt: 'Hunt in progress', voting: 'Voting open', results: 'Results showing' };
+
+  const phasePanel = h('div', { class: 'panel' },
+    h('h2', {}, labels[g.phase]),
+    g.phase === 'hunt' ? h('p', {}, 'Time left: ', h('strong', { 'data-clock': 'left' }, t.left == null ? 'No limit' : fmtClock(t.left))) : null,
+    h('div', { class: 'field' }, h('label', { for: 'mins' }, g.phase === 'hunt' ? 'Set the hunt to end this many minutes from now' : 'Hunt length in minutes'), minutes),
+    h('div', { class: 'row' },
+      g.phase === 'hunt'
+        ? h('button', { class: 'btn ghost', onclick: () => adminPhase('hunt', Number(minutes.value) || null) }, 'Update end time')
+        : h('button', { class: 'btn', onclick: () => adminPhase('hunt', Number(minutes.value) || null) }, g.phase === 'setup' ? 'Start the hunt' : 'Reopen the hunt'),
+      g.phase !== 'voting' ? h('button', { class: 'btn', onclick: () => adminPhase('voting') }, 'Close hunt and open voting') : null,
+      g.phase === 'voting' ? h('button', { class: 'btn flag', onclick: () => adminPhase('results') }, 'Close voting and show results') : null
+    ),
+    g.phase === 'voting' ? h('p', { class: 'muted small', style: 'margin-top:12px' }, `${a.votes_cast} votes cast by ${a.voters} people so far.`) : null
+  );
+
+  const teamRows = a.teams.map(team => {
+    const subs = a.submissions.filter(s => s.team_id === team.id);
+    const hints = a.hint_uses.filter(u => u.team_id === team.id).length;
+    const last = subs.length ? subs[subs.length - 1].first_submitted_at : null;
+    return h('tr', {},
+      h('td', {}, h('span', { class: 'row', style: 'gap:8px' }, dot(team.color), h('strong', {}, team.name))),
+      h('td', {}, team.join_code),
+      h('td', { class: 'n' }, `${subs.length} / ${S.locations.length}`),
+      h('td', { class: 'n' }, hints),
+      h('td', {}, last ? fmtTime(last) : '–'));
+  });
+  const statusPanel = h('div', { class: 'panel' },
+    h('h2', {}, 'Teams'),
+    h('div', { class: 'scroll-x' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Team'), h('th', {}, 'Code'), h('th', { class: 'n' }, 'Found'), h('th', { class: 'n' }, 'Hints used'), h('th', {}, 'Last find'))),
+      h('tbody', {}, teamRows))),
+    h('p', { class: 'muted small', style: 'margin-top:10px' }, `Updates every ${CONFIG.POLL_SECONDS} seconds.`)
+  );
+
+  const subsPanel = h('div', { class: 'panel' },
+    h('h2', {}, 'Submitted photos'),
+    a.submissions.length ? S.locations.map(loc => {
+      const subs = a.submissions.filter(s => s.location_id === loc.id);
+      if (!subs.length) return null;
+      return h('div', { style: 'margin-bottom:16px' },
+        h('p', {}, h('strong', {}, loc.name)),
+        h('div', { class: 'vote-grid' }, subs.map(s => {
+          const team = a.teams.find(x => x.id === s.team_id) || { name: '?', color: '#888' };
+          return h('a', { class: 'vote-card', href: publicUrl(s.photo_path), target: '_blank', rel: 'noopener' },
+            h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s photo`, loading: 'lazy' }),
+            h('div', { class: 'who' }, dot(team.color), team.name, ` at ${fmtTime(s.first_submitted_at)}`));
+        })));
+    }) : h('p', { class: 'muted' }, 'No photos yet.')
+  );
+
+  let armed = false;
+  const resetBtn = h('button', { class: 'btn danger', onclick: async () => {
+    if (!armed) { armed = true; resetBtn.textContent = 'Tap again to erase all photos, hints and votes'; setTimeout(() => { armed = false; resetBtn.textContent = 'Reset game'; }, 5000); return; }
+    const { error } = await sb.rpc('admin_reset', { p_pin: S.adminPin });
+    if (error) { toast(errMsg(error), true); return; }
+    await refreshAll(); render(); toast('Game reset.');
+  } }, 'Reset game');
+  const resetPanel = h('div', { class: 'panel' },
+    h('h2', {}, 'Practice runs'),
+    h('p', { class: 'muted' }, 'Reset clears every submission, hint and vote and returns to setup. Spots and teams stay.'),
+    h('div', { class: 'row' },
+      g.phase !== 'setup' ? h('button', { class: 'btn ghost', onclick: () => adminPhase('setup') }, 'Back to setup') : null,
+      resetBtn));
+
+  out.push(phasePanel, statusPanel, subsPanel, resetPanel);
+  return out;
+}
+
+/* ---------- render loop ---------- */
+function render() {
+  const app = document.getElementById('app');
+  const r = route();
+  let nodes;
+  if (!configured || !sb) {
+    nodes = [h('div', { class: 'wrap' }, h('header', { class: 'top' }, h('h1', { class: 'brand' }, 'Photo Hunt')),
+      h('div', { class: 'panel' }, h('h2', {}, 'Connect your database'),
+        h('p', {}, 'Open index.html and paste your Supabase project URL and public key into CONFIG near the top of the script. The README walks through it.')))];
+  } else if (!S.game) {
+    nodes = [h('div', { class: 'wrap' }, h('header', { class: 'top' }, h('h1', { class: 'brand' }, 'Photo Hunt')),
+      h('div', { class: 'panel' }, h('h2', {}, 'Loading…'),
+        h('p', { class: 'muted' }, 'If this doesn’t go away, check that schema.sql has been run in Supabase.')))];
+  } else if (r === 'show') {
+    nodes = viewShow();
+  } else {
+    nodes = [h('div', { class: 'wrap' }, r === 'admin' ? viewAdmin() : viewPlayer())];
+  }
+  const scrollY = window.scrollY;
+  const sheetScroll = document.querySelector('.sheet')?.scrollTop;
+  app.replaceChildren(...nodes);
+  window.scrollTo(0, scrollY);
+  const sheet = document.querySelector('.sheet');
+  if (sheet && sheetScroll) sheet.scrollTop = sheetScroll;
+  document.title = S.game?.title || 'Photo Hunt';
+}
+
+function signature() {
+  const g = S.game || {};
+  return JSON.stringify([route(), g.phase, g.hunt_ends_at, g.hunt_started_at, S.locations.length, S.teams.length,
+    S.allSubs.length, S.votes.length, Object.keys(S.mySubs).length, S.myHints.length,
+    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast]]);
+}
+
+async function poll() {
+  if (!sb || S.uploading) return;
+  try {
+    await refreshAll();
+    const sig = signature();
+    if (sig !== S.lastSig) { S.lastSig = sig; render(); }
+  } catch (e) { console.warn(e); }
+}
+
+window.addEventListener('hashchange', async () => { S.slide = 0; S.openSpot = null; await poll(); render(); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.openSpot) { S.openSpot = null; render(); }
+  if (route() === 'show' && S.game && (S.game.phase === 'voting' || S.game.phase === 'results')) {
+    const slides = S.locations.length + 1;
+    if (e.key === 'ArrowRight' || e.key === ' ') { S.slide = Math.min(slides - 1, S.slide + 1); render(); e.preventDefault(); }
+    if (e.key === 'ArrowLeft') { S.slide = Math.max(0, S.slide - 1); render(); }
+  }
+});
+
+render();
+if (sb) {
+  poll().then(render);
+  setInterval(poll, CONFIG.POLL_SECONDS * 1000);
+  setInterval(tick, 1000);
+}
+</script>
+</body>
+</html>
