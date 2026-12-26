@@ -373,9 +373,10 @@ set search_path = public
 as $$
 begin
   if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
-  delete from public.votes;
-  delete from public.hint_uses;
-  delete from public.submissions;
+  -- Supabase blocks deletes without a WHERE clause, so these say "where true"
+  delete from public.votes where true;
+  delete from public.hint_uses where true;
+  delete from public.submissions where true;
   update public.game
      set phase = 'setup', hunt_started_at = null, hunt_ends_at = null
    where id = 1;

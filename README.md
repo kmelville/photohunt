@@ -22,7 +22,7 @@ All three use the same link.
 2. Open **SQL Editor**, paste all of `schema.sql`, and click **Run**. Run it once; running it a second time will complain that the rules already exist.
 3. Open your app's `#admin` page later (step 4) and change the admin PIN from `1234` on the **Settings** tab.
 
-**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting). They keep your data.
+**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting), then `upgrade-3.sql` (Reset game fix). They keep your data.
 
 ### 2. Add spots, hints and teams (on the admin screen)
 
