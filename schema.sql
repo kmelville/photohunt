@@ -29,15 +29,20 @@ create table if not exists public.locations (
   id          serial primary key,
   sort        int  not null default 0,
   name        text not null,              -- shown to players, e.g. 'Spot 1' or a playful title
-  photo_path  text not null               -- path in the 'photos' bucket, e.g. 'originals/spot-1.jpg'
+  photo_path  text not null,              -- path in the 'photos' bucket, e.g. 'originals/spot-1.jpg'
+  lat         double precision,           -- exact spot (never shown to players)
+  lng         double precision
 );
 
 create table if not exists public.hints (
   id           serial primary key,
   location_id  int  not null references public.locations(id) on delete cascade,
   level        int  not null check (level between 1 and 5),
-  text         text not null,
-  map_url      text,                       -- optional https link (e.g. a Google Maps view near the spot)
+  text         text,                       -- optional note shown with the hint
+  radius_m     int,                        -- map circle size in meters
+  center_lat   double precision,           -- circle center, offset from the real spot
+  center_lng   double precision,
+  map_url      text,                       -- optional https link (legacy; the admin screen uses circles)
   unique (location_id, level)
 );
 
@@ -100,7 +105,7 @@ grant select (id, title, phase, hunt_started_at, hunt_ends_at, hint_interval_min
 
 -- Spots and team names are public; team join codes are not
 create policy "read locations" on public.locations for select using (true);
-grant select on public.locations to anon, authenticated;
+grant select (id, sort, name, photo_path) on public.locations to anon, authenticated;
 
 create policy "read teams" on public.teams for select using (true);
 grant select (id, name, color) on public.teams to anon, authenticated;
@@ -202,7 +207,8 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
              'location_id', h.location_id, 'level', h.level,
-             'text', h.text, 'map_url', h.map_url, 'used_at', u.used_at)
+             'text', h.text, 'map_url', h.map_url, 'radius_m', h.radius_m,
+             'center_lat', h.center_lat, 'center_lng', h.center_lng, 'used_at', u.used_at)
            order by h.location_id, h.level)
     from public.hint_uses u
     join public.hints h on h.location_id = u.location_id and h.level = u.level
@@ -292,7 +298,8 @@ begin
   values (t.id, p_location, next_level);
 
   return jsonb_build_object('location_id', p_location, 'level', next_level,
-                            'text', hh.text, 'map_url', hh.map_url, 'used_at', now());
+                            'text', hh.text, 'map_url', hh.map_url, 'radius_m', hh.radius_m,
+                            'center_lat', hh.center_lat, 'center_lng', hh.center_lng, 'used_at', now());
 end $$;
 
 create or replace function public.my_votes(p_voter uuid)
@@ -401,6 +408,147 @@ begin
   );
 end $$;
 
+-- Spot, hint, team and settings editing (used by the admin screen)
+
+create or replace function public.admin_spots(p_pin text)
+returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', l.id, 'sort', l.sort, 'name', l.name, 'photo_path', l.photo_path,
+      'lat', l.lat, 'lng', l.lng,
+      'hints', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'level', h.level, 'text', h.text, 'radius_m', h.radius_m,
+          'center_lat', h.center_lat, 'center_lng', h.center_lng) order by h.level)
+        from public.hints h where h.location_id = l.id), '[]'::jsonb)
+    ) order by l.sort, l.id)
+    from public.locations l
+  ), '[]'::jsonb);
+end $$;
+
+create or replace function public.admin_save_spot(p_pin text, p_spot jsonb)
+returns int
+language plpgsql security definer
+set search_path = public
+as $$
+declare v_id int;
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  if coalesce(trim(p_spot->>'name'), '') = '' then raise exception 'Give the spot a name.'; end if;
+  if coalesce(p_spot->>'photo_path', '') not like 'originals/%' then raise exception 'Add a photo for the spot.'; end if;
+  if jsonb_array_length(coalesce(p_spot->'hints', '[]'::jsonb)) > 5 then raise exception 'A spot can have at most 5 hints.'; end if;
+
+  v_id := nullif(p_spot->>'id', '')::int;
+  if v_id is null then
+    insert into public.locations (sort, name, photo_path, lat, lng)
+    values (coalesce((p_spot->>'sort')::int, 0), trim(p_spot->>'name'), p_spot->>'photo_path',
+            (p_spot->>'lat')::float8, (p_spot->>'lng')::float8)
+    returning id into v_id;
+  else
+    update public.locations
+       set sort = coalesce((p_spot->>'sort')::int, 0),
+           name = trim(p_spot->>'name'),
+           photo_path = p_spot->>'photo_path',
+           lat = (p_spot->>'lat')::float8,
+           lng = (p_spot->>'lng')::float8
+     where id = v_id;
+    if not found then raise exception 'That spot no longer exists.'; end if;
+  end if;
+
+  delete from public.hints where location_id = v_id;
+  insert into public.hints (location_id, level, text, radius_m, center_lat, center_lng)
+  select v_id, e.ord::int, nullif(trim(e.x->>'text'), ''),
+         (e.x->>'radius_m')::int, (e.x->>'center_lat')::float8, (e.x->>'center_lng')::float8
+  from jsonb_array_elements(coalesce(p_spot->'hints', '[]'::jsonb)) with ordinality as e(x, ord);
+
+  return v_id;
+end $$;
+
+create or replace function public.admin_delete_spot(p_pin text, p_id int)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  delete from public.locations where id = p_id;
+end $$;
+
+create or replace function public.admin_save_team(p_pin text, p_team jsonb)
+returns int
+language plpgsql security definer
+set search_path = public
+as $$
+declare v_id int;
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  if coalesce(trim(p_team->>'name'), '') = '' then raise exception 'Give the team a name.'; end if;
+  if coalesce(trim(p_team->>'join_code'), '') = '' then raise exception 'Give the team a code.'; end if;
+  v_id := nullif(p_team->>'id', '')::int;
+  begin
+    if v_id is null then
+      insert into public.teams (name, color, join_code)
+      values (trim(p_team->>'name'), coalesce(p_team->>'color', '#0f6e6e'), upper(trim(p_team->>'join_code')))
+      returning id into v_id;
+    else
+      update public.teams
+         set name = trim(p_team->>'name'),
+             color = coalesce(p_team->>'color', color),
+             join_code = upper(trim(p_team->>'join_code'))
+       where id = v_id;
+    end if;
+  exception when unique_violation then
+    raise exception 'Another team already uses that code.';
+  end;
+  return v_id;
+end $$;
+
+create or replace function public.admin_delete_team(p_pin text, p_id int)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  delete from public.teams where id = p_id;
+end $$;
+
+create or replace function public.admin_save_settings(p_pin text, p_s jsonb)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  if coalesce((p_s->>'hint_interval_min')::int, 0) < 1 then raise exception 'Hint interval must be at least 1 minute.'; end if;
+  update public.game set
+    title             = coalesce(nullif(trim(p_s->>'title'), ''), title),
+    hint_interval_min = (p_s->>'hint_interval_min')::int,
+    points_found      = coalesce((p_s->>'points_found')::int, points_found),
+    hint_cost         = coalesce((p_s->>'hint_cost')::int, hint_cost),
+    points_per_vote   = coalesce((p_s->>'points_per_vote')::int, points_per_vote),
+    speed_bonus       = coalesce(
+                          (select array_agg(v::int) from jsonb_array_elements_text(p_s->'speed_bonus') as v),
+                          '{}')
+  where id = 1;
+end $$;
+
+create or replace function public.admin_change_pin(p_pin text, p_new text)
+returns void
+language plpgsql security definer
+set search_path = public, extensions
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  if length(coalesce(p_new, '')) < 4 then raise exception 'Use at least 4 characters for the PIN.'; end if;
+  update public.game set admin_pin_hash = crypt(p_new, gen_salt('bf')) where id = 1;
+end $$;
+
 grant execute on function
   public.join_team(text),
   public.hint_levels(),
@@ -413,13 +561,20 @@ grant execute on function
   public.admin_login(text),
   public.admin_set_phase(text, text, int),
   public.admin_reset(text),
-  public.admin_status(text)
+  public.admin_status(text),
+  public.admin_spots(text),
+  public.admin_save_spot(text, jsonb),
+  public.admin_delete_spot(text, int),
+  public.admin_save_team(text, jsonb),
+  public.admin_delete_team(text, int),
+  public.admin_save_settings(text, jsonb),
+  public.admin_change_pin(text, text)
 to anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- Photo storage: a public bucket. Anyone with the app can upload into
--- submissions/; your original photos go in originals/ (upload them in
--- the Supabase dashboard).
+-- Photo storage: a public bucket. The app uploads team photos into
+-- submissions/ and your original photos (from the admin screen) into
+-- originals/. Uploads can only add files, never replace or delete them.
 -- ---------------------------------------------------------------------
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -430,6 +585,10 @@ on conflict (id) do nothing;
 create policy "app uploads submissions" on storage.objects
   for insert to anon, authenticated
   with check (bucket_id = 'photos' and (storage.foldername(name))[1] = 'submissions');
+
+create policy "app uploads originals" on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'photos' and (storage.foldername(name))[1] = 'originals');
 
 -- =====================================================================
 -- SEED DATA — edit before running, or change it later in Table Editor
@@ -447,13 +606,5 @@ insert into public.teams (name, color, join_code) values
   ('Team Blue',  '#2457a6', 'BLUE4'),
   ('Team Green', '#2f7d3b', 'GRN2');
 
--- Spots: upload your photos to the 'photos' bucket under originals/ first.
--- insert into public.locations (sort, name, photo_path) values
---   (1, 'Spot 1', 'originals/spot-1.jpg'),
---   (2, 'Spot 2', 'originals/spot-2.jpg');
-
--- Hints: up to 5 levels per spot, from vague to specific.
--- insert into public.hints (location_id, level, text, map_url) values
---   (1, 1, 'You’ll find this one somewhere east of the main road.', null),
---   (1, 2, 'It’s on Elm Street.', null),
---   (1, 3, 'You’re within a block of it here.', 'https://www.google.com/maps/@38.5890,-121.3030,18z');
+-- Spots and hints: add them on the app's admin screen (your-link/#admin > Spots).
+-- Teams and scoring settings can be changed there too.

@@ -6,6 +6,7 @@
 <title>Photo Hunt</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -198,6 +199,34 @@ tr.first td { background: color-mix(in srgb, var(--flag) 22%, transparent); }
 }
 .toast.bad { background: var(--danger); color: #fff; }
 
+/* Maps */
+.hintmap { height: 240px; border-radius: 4px; margin: 8px 0; border: 1px solid var(--line); }
+.edmap { height: 380px; border-radius: 6px; border: 1px solid var(--line); margin: 8px 0; }
+.leaflet-container { font: 14px/1.4 "Atkinson Hyperlegible", system-ui, sans-serif; }
+.pin { width: 22px; height: 22px; border-radius: 50%; background: #c8372d; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.me { width: 16px; height: 16px; border-radius: 50%; background: #2457a6; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+
+/* Admin tabs and editors */
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.tabs button {
+  background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 14px; cursor: pointer;
+  font-weight: 700; color: var(--muted); min-height: 44px;
+}
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--flag); }
+.spot-row { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.spot-row img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 3px; background: var(--line); }
+@media (max-width: 520px) { .spot-row { grid-template-columns: 72px 1fr; } .spot-row img { width: 72px; } .spot-row .row { grid-column: 1 / -1; } }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.form-grid .field { margin: 0; }
+.field input.plain, .field textarea { font-size: 17px; letter-spacing: normal; text-transform: none; min-height: 44px; }
+.field input[type="color"] { padding: 4px; min-height: 44px; width: 64px; }
+.hint-row { display: grid; grid-template-columns: auto 110px 1fr auto; gap: 10px; align-items: end; padding: 10px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 620px) { .hint-row { grid-template-columns: auto 1fr; } .hint-row .wide { grid-column: 1 / -1; } }
+.swatch { width: 18px; height: 18px; border-radius: 50%; border: 3px solid; margin-bottom: 14px; }
+.preview { width: 100%; max-width: 320px; border-radius: 4px; margin: 6px 0; }
+.team-row { display: grid; grid-template-columns: 1fr 140px 76px auto; gap: 10px; align-items: end; padding: 10px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 620px) { .team-row { grid-template-columns: 1fr 1fr; } .team-row .row { grid-column: 1 / -1; } }
+
 @media (prefers-reduced-motion: no-preference) {
   .sheet { animation: rise .18s ease-out; }
   @keyframes rise { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
@@ -209,6 +238,8 @@ tr.first td { background: color-mix(in srgb, var(--flag) 22%, transparent); }
 <input id="camera" type="file" accept="image/*" capture="environment" hidden>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
 <script>
 /* ===================================================================
    CONFIG — paste your Supabase project URL and public (anon or
@@ -282,7 +313,7 @@ const S = {
   mySubs: {}, myHints: [], myVotes: {},
   allSubs: [], hintUses: [], votes: [],
   openSpot: null, uploading: false,
-  slide: 0, adminPin: null, admin: null,
+  slide: 0, adminPin: null, admin: null, adminTab: 'game', adminSpots: [], edit: null,
   lastSig: ''
 };
 if (S.team && !S.voterTeam) S.voterTeam = S.team.id;
@@ -341,9 +372,13 @@ async function loadMyVotes() {
 }
 async function loadAdmin() {
   if (!S.adminPin) return;
-  const { data, error } = await sb.rpc('admin_status', { p_pin: S.adminPin });
-  if (error) { S.adminPin = null; S.admin = null; throw error; }
-  S.admin = data;
+  const [st, sp] = await Promise.all([
+    sb.rpc('admin_status', { p_pin: S.adminPin }),
+    sb.rpc('admin_spots', { p_pin: S.adminPin })
+  ]);
+  if (st.error) { S.adminPin = null; S.admin = null; throw st.error; }
+  S.admin = st.data;
+  S.adminSpots = sp.data || [];
 }
 
 async function refreshAll() {
@@ -401,16 +436,16 @@ function leaveTeam() {
   store.del('ph_team');
 }
 
-async function compress(file) {
+async function compress(file, max = 1600, quality = 0.85) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const max = 1600, w = img.naturalWidth, ht = img.naturalHeight;
+    const w = img.naturalWidth, ht = img.naturalHeight;
     const scale = Math.min(1, max / Math.max(w, ht));
     const c = document.createElement('canvas');
     c.width = Math.round(w * scale); c.height = Math.round(ht * scale);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', quality));
     return blob ? { blob, ext: 'jpg', type: 'image/jpeg' } : null;
   } catch { return null; } finally { URL.revokeObjectURL(url); }
 }
@@ -481,7 +516,7 @@ function tick() {
   if (S.game.phase === 'hunt' && t.available !== S._lastAvail) {
     const changed = S._lastAvail != null;
     S._lastAvail = t.available;
-    if (changed && !S.uploading) render();
+    if (changed && !S.uploading && route() === '') render();
   }
 }
 
@@ -601,12 +636,9 @@ function spotSheet(loc) {
       takeBtn,
 
       h('h2', {}, 'Hints'),
-      hints.length ? hints.map(x => h('div', { class: 'hint' },
-        h('div', { class: 'lvl' }, `Hint ${x.level}`),
-        h('div', {}, x.text),
-        safeHttps(x.map_url) ? h('a', { href: safeHttps(x.map_url), target: '_blank', rel: 'noopener' }, 'Open map') : null
-      )) : h('p', { class: 'muted' }, maxHints ? `This spot has ${maxHints} hint${maxHints > 1 ? 's' : ''}, from vague to specific.` : 'This spot has no hints.'),
-      h('p', { class: 'muted small' }, `Each hint costs ${S.game.hint_cost} points if you find this spot. Your team has `,
+      hints.length ? hints.map(hintCard)
+        : h('p', { class: 'muted' }, maxHints ? `This spot has ${maxHints} hint${maxHints > 1 ? 's' : ''}, each a smaller circle on the map.` : 'This spot has no hints.'),
+      h('p', { class: 'muted small' }, `Circles aren’t centered on the spot. Each hint costs ${S.game.hint_cost} points if you find this spot. Your team has `,
         h('strong', { 'data-clock': 'tokens' }, t.available), ' token(s).'),
       h('button', { class: 'btn ghost block', disabled: hintDisabled, onclick: () => useHint(loc) }, hintBtnLabel)
     )
@@ -741,6 +773,14 @@ function viewAdmin() {
       h('button', { class: 'btn', type: 'submit' }, 'Sign in')));
     return out;
   }
+  out.push(h('div', { class: 'tabs', role: 'tablist' },
+    [['game', 'Run the game'], ['spots', 'Spots and hints'], ['teams', 'Teams'], ['settings', 'Settings']].map(([k, label]) =>
+      h('button', { role: 'tab', 'aria-selected': S.adminTab === k ? 'true' : 'false',
+        onclick: () => { S.adminTab = k; S.edit = null; render(); } }, label))));
+  if (S.adminTab === 'spots') return out.concat(viewAdminSpots());
+  if (S.adminTab === 'teams') return out.concat(viewAdminTeams());
+  if (S.adminTab === 'settings') return out.concat(viewAdminSettings());
+
   const g = S.game, a = S.admin;
   const t = huntTimes();
   const minutes = h('input', { id: 'mins', class: 'plain', type: 'number', min: '1', value: '90', inputmode: 'numeric', style: 'max-width:120px' });
@@ -813,6 +853,358 @@ function viewAdmin() {
   return out;
 }
 
+/* ---------- maps ---------- */
+const HINT_COLORS = ['#2457a6', '#c8372d', '#2f7d3b', '#7a3fa0', '#b07d00'];
+const TEAM_COLORS = ['#c8372d', '#2457a6', '#2f7d3b', '#7a3fa0', '#d4720b', '#0f6e6e', '#b0306f', '#5a5a5a'];
+const DEFAULT_RADII = [200, 50];
+const fmtDist = m => m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+
+function tiles(m) {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(m);
+}
+function offsetPoint(lat, lng, dist, bearing) {
+  const R = 6371000, d = dist / R, la = lat * Math.PI / 180, lo = lng * Math.PI / 180;
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(bearing));
+  const lo2 = lo + Math.atan2(Math.sin(bearing) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return [+(la2 * 180 / Math.PI).toFixed(6), +(lo2 * 180 / Math.PI).toFixed(6)];
+}
+// A circle that contains the spot, but with the spot 20–75% of the way to the edge
+function randomCenter(lat, lng, radius) {
+  return offsetPoint(lat, lng, radius * (0.2 + 0.55 * Math.random()), Math.random() * 2 * Math.PI);
+}
+
+function hintCard(x) {
+  const hasMap = x.radius_m && x.center_lat != null && x.center_lng != null;
+  return h('div', { class: 'hint' },
+    h('div', { class: 'lvl' }, hasMap ? `Hint ${x.level}: the spot is inside this ${fmtDist(x.radius_m)} circle` : `Hint ${x.level}`),
+    x.text ? h('div', {}, x.text) : null,
+    hasMap ? h('div', { class: 'hintmap', 'data-hintmap': '1', 'data-lat': x.center_lat, 'data-lng': x.center_lng, 'data-r': x.radius_m }) : null,
+    hasMap ? h('div', { class: 'row small' },
+      h('button', { class: 'linkish', type: 'button', onclick: e => showMe(e.target.closest('.hint').querySelector('.hintmap')) }, 'Show where we are'),
+      h('a', { href: `https://www.google.com/maps/@${x.center_lat},${x.center_lng},${x.radius_m > 120 ? 16 : 18}z`, target: '_blank', rel: 'noopener' }, 'Open area in Google Maps')
+    ) : null,
+    safeHttps(x.map_url) ? h('a', { href: safeHttps(x.map_url), target: '_blank', rel: 'noopener' }, 'Open map') : null
+  );
+}
+
+function initHintMaps() {
+  if (!window.L) return;
+  document.querySelectorAll('.hintmap[data-hintmap]').forEach(el => {
+    const lat = +el.dataset.lat, lng = +el.dataset.lng, r = +el.dataset.r;
+    const m = L.map(el, { scrollWheelZoom: false });
+    tiles(m);
+    el._map = m;
+    el._circle = L.circle([lat, lng], { radius: r, color: '#b07d00', weight: 3, fillColor: '#f2b705', fillOpacity: 0.22 }).addTo(m);
+    m.fitBounds(el._circle.getBounds(), { padding: [16, 16] });
+    setTimeout(() => { m.invalidateSize(); m.fitBounds(el._circle.getBounds(), { padding: [16, 16] }); }, 250);
+  });
+}
+
+function showMe(el) {
+  if (!el || !el._map) return;
+  if (!navigator.geolocation) { toast('This phone can’t share its location.', true); return; }
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude];
+    if (el._me) el._me.setLatLng(ll);
+    else el._me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(el._map);
+    el._map.fitBounds(el._circle.getBounds().extend(ll), { padding: [20, 20] });
+  }, () => toast('Location is off. Allow location access for this site to see where you are.', true),
+  { enableHighAccuracy: true, timeout: 10000 });
+}
+
+/* ---------- admin: spot editor ---------- */
+function newHint(radius) { return { radius_m: radius, text: '', center_lat: null, center_lng: null }; }
+function placeHint(x) {
+  const E = S.edit;
+  if (E.lat == null) { x.center_lat = null; x.center_lng = null; return; }
+  [x.center_lat, x.center_lng] = randomCenter(E.lat, E.lng, x.radius_m);
+}
+
+function openEditor(spot) {
+  if (spot) {
+    S.edit = {
+      id: spot.id, name: spot.name, sort: spot.sort, photo_path: spot.photo_path, file: null,
+      preview: publicUrl(spot.photo_path), lat: spot.lat, lng: spot.lng, photoGps: null,
+      hints: spot.hints.length
+        ? spot.hints.map(x => ({ radius_m: x.radius_m || 100, text: x.text || '', center_lat: x.center_lat, center_lng: x.center_lng }))
+        : DEFAULT_RADII.map(newHint),
+      view: null, saving: false
+    };
+  } else {
+    S.edit = {
+      id: null, name: `Spot ${S.adminSpots.length + 1}`,
+      sort: Math.max(0, ...S.adminSpots.map(x => x.sort)) + 1,
+      photo_path: null, file: null, preview: null, lat: null, lng: null, photoGps: null,
+      hints: DEFAULT_RADII.map(newHint), view: null, saving: false
+    };
+  }
+  S.edit.hints.forEach(x => { if (x.center_lat == null) placeHint(x); });
+  render();
+  window.scrollTo(0, 0);
+}
+
+function setPin(lat, lng, recenter) {
+  const E = S.edit; if (!E) return;
+  E.lat = +(+lat).toFixed(6); E.lng = +(+lng).toFixed(6);
+  E.hints.forEach(placeHint);
+  const ci = document.getElementById('coords');
+  if (ci) ci.value = `${E.lat}, ${E.lng}`;
+  if (recenter && E._map) E._map.setView([E.lat, E.lng], Math.max(E._map.getZoom(), 16));
+  drawEditor();
+}
+
+function drawEditor() {
+  const E = S.edit; if (!E || !E._map) return;
+  E._layers.clearLayers();
+  E.hints.forEach((x, i) => {
+    if (x.center_lat == null) return;
+    L.circle([x.center_lat, x.center_lng], { radius: x.radius_m, color: HINT_COLORS[i], weight: 2, fillOpacity: 0.08 }).addTo(E._layers);
+  });
+  if (E.lat != null) {
+    const mk = L.marker([E.lat, E.lng], { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(E._layers);
+    mk.on('dragend', () => { const p = mk.getLatLng(); setPin(p.lat, p.lng); });
+  }
+}
+
+function initEditorMap() {
+  const el = document.getElementById('edmap'); const E = S.edit;
+  if (!el || !E || !window.L) return;
+  const m = L.map(el);
+  tiles(m);
+  E._map = m; E._layers = L.layerGroup().addTo(m);
+  m.on('click', ev => setPin(ev.latlng.lat, ev.latlng.lng));
+  m.on('moveend', () => { E.view = { c: m.getCenter(), z: m.getZoom() }; });
+  const other = S.adminSpots.find(x => x.lat != null);
+  if (E.view) m.setView(E.view.c, E.view.z);
+  else if (E.lat != null) m.setView([E.lat, E.lng], 16);
+  else if (other) m.setView([other.lat, other.lng], 14);
+  else m.setView([39.5, -98.35], 4);
+  drawEditor();
+  setTimeout(() => m.invalidateSize(), 150);
+}
+
+async function saveSpot() {
+  const E = S.edit;
+  if (!E.name.trim()) { toast('Give the spot a name.', true); return; }
+  if (!E.file && !E.photo_path) { toast('Choose a photo for this spot.', true); return; }
+  if (E.lat == null) { toast('Place the spot on the map.', true); return; }
+  if (E.hints.some(x => !(x.radius_m >= 10))) { toast('Make every circle at least 10 m.', true); return; }
+  E.saving = true; render();
+  try {
+    if (E.file) {
+      // Re-encoding also strips the photo's GPS data, so the public image doesn't reveal the spot
+      const out = await compress(E.file, 2400, 0.9);
+      if (!out) throw new Error('This browser can’t read that photo’s format. Save it as a JPEG and try again.');
+      const path = `originals/${uuid()}.jpg`;
+      const up = await sb.storage.from(CONFIG.BUCKET).upload(path, out.blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw up.error;
+      E.photo_path = path; E.file = null;
+    }
+    const { error } = await sb.rpc('admin_save_spot', { p_pin: S.adminPin, p_spot: {
+      id: E.id, name: E.name, sort: Number(E.sort) || 0, photo_path: E.photo_path, lat: E.lat, lng: E.lng,
+      hints: E.hints.map(x => ({ text: x.text, radius_m: Math.round(x.radius_m), center_lat: x.center_lat, center_lng: x.center_lng }))
+    } });
+    if (error) throw error;
+    S.edit = null;
+    await Promise.all([loadAdmin(), loadBasics()]);
+    toast('Spot saved.');
+  } catch (e) {
+    toast(errMsg(e), true);
+    if (S.edit) S.edit.saving = false;
+  }
+  render();
+}
+
+function field(label, input, note) {
+  return h('label', { class: 'field' }, h('span', { style: 'font-weight:700' }, label), input,
+    note ? h('span', { class: 'muted small' }, note) : null);
+}
+
+function viewSpotEditor() {
+  const E = S.edit;
+  const photoInput = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    E.file = f;
+    if (E.preview && E.preview.startsWith('blob:')) URL.revokeObjectURL(E.preview);
+    E.preview = URL.createObjectURL(f);
+    E.photoGps = null;
+    try {
+      const g = window.exifr ? await exifr.gps(f) : null;
+      if (g && isFinite(g.latitude) && isFinite(g.longitude)) E.photoGps = [g.latitude, g.longitude];
+    } catch { /* no GPS in this photo */ }
+    render();
+    if (E.photoGps && E.lat == null) {
+      setPin(E.photoGps[0], E.photoGps[1], true);
+      toast('Placed the pin from the photo’s location. Drag it to fine-tune.');
+    }
+  } });
+
+  const coords = h('input', { id: 'coords', class: 'plain', placeholder: '38.5891, -121.3027',
+    value: E.lat != null ? `${E.lat}, ${E.lng}` : '', onchange: e => {
+      const m = e.target.value.match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
+      if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) { toast('Enter coordinates like 38.5891, -121.3027', true); return; }
+      setPin(+m[1], +m[2], true);
+    } });
+
+  const useMine = () => {
+    if (!navigator.geolocation) { toast('This device can’t share its location.', true); return; }
+    navigator.geolocation.getCurrentPosition(p => setPin(p.coords.latitude, p.coords.longitude, true),
+      () => toast('Location is off. Allow location access for this site, or click the map.', true),
+      { enableHighAccuracy: true, timeout: 10000 });
+  };
+
+  const hintRows = E.hints.map((x, i) => h('div', { class: 'hint-row' },
+    h('span', { class: 'swatch', style: `border-color:${HINT_COLORS[i]}`, title: `Circle ${i + 1}` }),
+    field(`Hint ${i + 1} size (m)`, h('input', { class: 'plain', type: 'number', min: '10', step: '5', value: x.radius_m,
+      onchange: e => { x.radius_m = Math.max(10, Number(e.target.value) || 0); e.target.value = x.radius_m; placeHint(x); drawEditor(); } })),
+    h('div', { class: 'wide' }, field('Note (optional)', h('input', { class: 'plain', value: x.text, placeholder: 'Shown with the map',
+      oninput: e => { x.text = e.target.value; } }))),
+    h('div', { class: 'row wide', style: 'margin-bottom:14px' },
+      h('button', { class: 'btn ghost', type: 'button', disabled: E.lat == null, onclick: () => { placeHint(x); drawEditor(); } }, 'Move circle'),
+      h('button', { class: 'btn danger', type: 'button', 'aria-label': `Remove hint ${i + 1}`, onclick: () => { E.hints.splice(i, 1); render(); } }, 'Remove'))
+  ));
+
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('h2', { style: 'margin:0' }, E.id ? `Edit ${E.name}` : 'Add a spot'),
+      h('button', { class: 'btn ghost', onclick: () => { S.edit = null; render(); } }, 'Cancel')),
+
+    h('div', { class: 'form-grid', style: 'margin-top:14px' },
+      field('Name players see', h('input', { class: 'plain', value: E.name, oninput: e => { E.name = e.target.value; } })),
+      field('Order', h('input', { class: 'plain', type: 'number', value: E.sort, oninput: e => { E.sort = e.target.value; } }))),
+
+    h('h2', {}, 'Photo'),
+    E.preview ? h('img', { class: 'preview', src: E.preview, alt: 'Spot photo' }) : h('p', { class: 'muted' }, 'Choose the photo teams will try to recreate.'),
+    photoInput,
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => photoInput.click() }, E.preview ? 'Replace photo' : 'Choose photo'),
+
+    h('h2', {}, 'Exact location'),
+    h('p', { class: 'muted small' }, 'Click the map where the photo was taken, then drag the pin to fine-tune. Players never see this pin.'),
+    h('div', { id: 'edmap', class: 'edmap' }),
+    h('div', { class: 'form-grid' }, field('Coordinates', coords, 'Paste from Google Maps if you like')),
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: useMine }, 'Use my current location'),
+      E.photoGps ? h('button', { class: 'btn ghost', type: 'button', onclick: () => setPin(E.photoGps[0], E.photoGps[1], true) }, 'Use the photo’s location') : null),
+
+    h('h2', {}, 'Map hints'),
+    h('p', { class: 'muted small' }, 'Teams unlock these in order. Each circle is placed at random so the spot is inside it but not at the center. Changing the pin or a size moves the circle.'),
+    hintRows,
+    E.hints.length < 5 ? h('button', { class: 'btn ghost', type: 'button', style: 'margin-top:12px', onclick: () => {
+      const last = E.hints[E.hints.length - 1];
+      const x = newHint(last ? Math.max(10, Math.round(last.radius_m / 2)) : 200);
+      E.hints.push(x); placeHint(x); render();
+    } }, 'Add a hint') : null,
+
+    h('div', { class: 'row', style: 'margin-top:24px' },
+      h('button', { class: 'btn flag', disabled: E.saving, onclick: saveSpot }, E.saving ? 'Saving…' : 'Save spot'),
+      h('button', { class: 'btn ghost', onclick: () => { S.edit = null; render(); } }, 'Cancel'))
+  );
+}
+
+function twoTap(label, confirmLabel, action) {
+  let armed = false;
+  const b = h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+    if (!armed) { armed = true; b.textContent = confirmLabel; setTimeout(() => { armed = false; b.textContent = label; }, 4000); return; }
+    b.disabled = true; await action(); b.disabled = false;
+  } }, label);
+  return b;
+}
+
+function viewAdminSpots() {
+  if (S.edit) return [viewSpotEditor()];
+  const list = S.adminSpots;
+  return [h('div', { class: 'panel' },
+    h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('h2', { style: 'margin:0' }, `Spots (${list.length})`),
+      h('button', { class: 'btn', onclick: () => openEditor(null) }, 'Add a spot')),
+    list.length ? list.map(sp => {
+      const detail = sp.lat == null ? 'No location set' :
+        (sp.hints.length ? `Hints: ${sp.hints.map(x => x.radius_m ? fmtDist(x.radius_m) : 'note').join(', ')}` : 'No hints');
+      return h('div', { class: 'spot-row' },
+        h('img', { src: publicUrl(sp.photo_path), alt: '', loading: 'lazy' }),
+        h('div', {}, h('strong', {}, sp.name), h('div', { class: 'muted small' }, `Order ${sp.sort}. ${detail}`)),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost', onclick: () => openEditor(sp) }, 'Edit'),
+          twoTap('Delete', 'Tap again to delete', async () => {
+            const { error } = await sb.rpc('admin_delete_spot', { p_pin: S.adminPin, p_id: sp.id });
+            if (error) { toast(errMsg(error), true); return; }
+            await Promise.all([loadAdmin(), loadBasics()]); render(); toast('Spot deleted.');
+          })));
+    }) : h('p', { class: 'muted', style: 'margin-top:12px' }, 'No spots yet. Add one for each photo teams will hunt for.')
+  )];
+}
+
+/* ---------- admin: teams ---------- */
+function teamForm(t) {
+  const name = h('input', { class: 'plain', value: t ? t.name : '', placeholder: 'Team name' });
+  const code = h('input', { class: 'plain', value: t ? t.join_code : '', placeholder: 'RED7', autocapitalize: 'characters', style: 'text-transform:uppercase', maxlength: '16' });
+  const startColor = t && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : TEAM_COLORS[S.admin.teams.length % TEAM_COLORS.length];
+  const color = h('input', { type: 'color', value: startColor });
+  const save = async () => {
+    const { error } = await sb.rpc('admin_save_team', { p_pin: S.adminPin, p_team: { id: t ? t.id : null, name: name.value, color: color.value, join_code: code.value } });
+    if (error) { toast(errMsg(error), true); return; }
+    await Promise.all([loadAdmin(), loadBasics()]); render(); toast(t ? 'Team saved.' : 'Team added.');
+  };
+  return h('div', { class: 'team-row' },
+    field('Name', name), field('Code', code), field('Color', color),
+    h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('button', { class: 'btn' + (t ? ' ghost' : ''), type: 'button', onclick: save }, t ? 'Save' : 'Add team'),
+      t ? twoTap('Delete', 'Tap again to delete', async () => {
+        const { error } = await sb.rpc('admin_delete_team', { p_pin: S.adminPin, p_id: t.id });
+        if (error) { toast(errMsg(error), true); return; }
+        await Promise.all([loadAdmin(), loadBasics()]); render(); toast('Team deleted.');
+      }) : null));
+}
+
+function viewAdminTeams() {
+  return [
+    h('div', { class: 'panel' }, h('h2', {}, 'Teams'),
+      h('p', { class: 'muted small' }, 'Players join with the team code (capitals don’t matter). Deleting a team also deletes its photos and votes.'),
+      S.admin.teams.length ? S.admin.teams.map(teamForm) : h('p', { class: 'muted' }, 'No teams yet.')),
+    h('div', { class: 'panel' }, h('h2', {}, 'Add a team'), teamForm(null))
+  ];
+}
+
+/* ---------- admin: settings ---------- */
+function viewAdminSettings() {
+  const g = S.game;
+  const num = v => h('input', { class: 'plain', type: 'number', value: v, inputmode: 'numeric' });
+  const title = h('input', { class: 'plain', value: g.title });
+  const interval = num(g.hint_interval_min);
+  const found = num(g.points_found);
+  const bonus = h('input', { class: 'plain', value: (g.speed_bonus || []).join(', ') });
+  const cost = num(g.hint_cost);
+  const perVote = num(g.points_per_vote);
+  const newPin = h('input', { class: 'plain', type: 'password', autocomplete: 'new-password' });
+  return [
+    h('div', { class: 'panel' }, h('h2', {}, 'Game settings'),
+      h('div', { class: 'form-grid' },
+        field('Game title', title),
+        field('Minutes per hint token', interval),
+        field('Points per spot found', found),
+        field('Speed bonus', bonus, '1st, 2nd, 3rd team to find a spot'),
+        field('Points lost per hint', cost, 'Only on spots the team finds'),
+        field('Points per vote', perVote)),
+      h('button', { class: 'btn', style: 'margin-top:16px', onclick: async () => {
+        const { error } = await sb.rpc('admin_save_settings', { p_pin: S.adminPin, p_s: {
+          title: title.value, hint_interval_min: Number(interval.value), points_found: Number(found.value),
+          speed_bonus: bonus.value.split(/[ ,]+/).map(v => parseInt(v, 10)).filter(Number.isFinite),
+          hint_cost: Number(cost.value), points_per_vote: Number(perVote.value) } });
+        if (error) { toast(errMsg(error), true); return; }
+        await loadGame(); render(); toast('Settings saved.');
+      } }, 'Save settings')),
+    h('div', { class: 'panel' }, h('h2', {}, 'Admin PIN'),
+      h('div', { class: 'form-grid' }, field('New PIN', newPin, 'At least 4 characters')),
+      h('button', { class: 'btn ghost', style: 'margin-top:12px', onclick: async () => {
+        const { error } = await sb.rpc('admin_change_pin', { p_pin: S.adminPin, p_new: newPin.value });
+        if (error) { toast(errMsg(error), true); return; }
+        S.adminPin = newPin.value; newPin.value = ''; toast('PIN changed.');
+      } }, 'Change PIN'))
+  ];
+}
+
 /* ---------- render loop ---------- */
 function render() {
   const app = document.getElementById('app');
@@ -837,6 +1229,8 @@ function render() {
   window.scrollTo(0, scrollY);
   const sheet = document.querySelector('.sheet');
   if (sheet && sheetScroll) sheet.scrollTop = sheetScroll;
+  initHintMaps();
+  initEditorMap();
   document.title = S.game?.title || 'Photo Hunt';
 }
 
@@ -844,7 +1238,7 @@ function signature() {
   const g = S.game || {};
   return JSON.stringify([route(), g.phase, g.hunt_ends_at, g.hunt_started_at, S.locations.length, S.teams.length,
     S.allSubs.length, S.votes.length, Object.keys(S.mySubs).length, S.myHints.length,
-    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast]]);
+    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast, S.admin.teams.length], S.adminSpots.length]);
 }
 
 async function poll() {
@@ -852,7 +1246,9 @@ async function poll() {
   try {
     await refreshAll();
     const sig = signature();
-    if (sig !== S.lastSig) { S.lastSig = sig; render(); }
+    const el = document.activeElement;
+    const typing = el && document.getElementById('app').contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+    if (sig !== S.lastSig && !typing && !S.edit) { S.lastSig = sig; render(); }
   } catch (e) { console.warn(e); }
 }
 
