@@ -73,7 +73,7 @@ create table if not exists public.hint_uses (
 
 create table if not exists public.votes (
   voter_id       uuid not null,             -- random id stored on each phone
-  voter_team_id  int  not null references public.teams(id) on delete cascade,
+  voter_team_id  int  references public.teams(id) on delete cascade,  -- no longer used
   location_id    int  not null references public.locations(id) on delete cascade,
   team_id        int  not null references public.teams(id) on delete cascade,
   created_at     timestamptz not null default now(),
@@ -311,7 +311,7 @@ as $$
   from public.votes where voter_id = p_voter;
 $$;
 
-create or replace function public.cast_vote(p_voter uuid, p_voter_team int, p_location int, p_team int)
+create or replace function public.cast_vote(p_voter uuid, p_location int, p_team int)
 returns jsonb
 language plpgsql security definer
 set search_path = public
@@ -322,23 +322,15 @@ begin
   if g.phase <> 'voting' then
     raise exception 'Voting is closed.';
   end if;
-  if p_team = p_voter_team then
-    raise exception 'You can’t vote for your own team.';
-  end if;
-  if not exists (select 1 from public.teams where id = p_voter_team) then
-    raise exception 'Unknown team.';
-  end if;
   if not exists (select 1 from public.submissions s
                  where s.team_id = p_team and s.location_id = p_location) then
     raise exception 'That team didn’t submit a photo for this spot.';
   end if;
 
-  insert into public.votes (voter_id, voter_team_id, location_id, team_id)
-  values (p_voter, p_voter_team, p_location, p_team)
+  insert into public.votes (voter_id, location_id, team_id)
+  values (p_voter, p_location, p_team)
   on conflict (voter_id, location_id)
-  do update set team_id = excluded.team_id,
-                voter_team_id = excluded.voter_team_id,
-                created_at = now();
+  do update set team_id = excluded.team_id, created_at = now();
 
   return jsonb_build_object('location_id', p_location, 'team_id', p_team);
 end $$;
@@ -557,7 +549,7 @@ grant execute on function
   public.submit_photo(text, int, text),
   public.use_hint(text, int),
   public.my_votes(uuid),
-  public.cast_vote(uuid, int, int, int),
+  public.cast_vote(uuid, int, int),
   public.admin_login(text),
   public.admin_set_phase(text, text, int),
   public.admin_reset(text),

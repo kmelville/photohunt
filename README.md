@@ -22,7 +22,7 @@ All three use the same link.
 2. Open **SQL Editor**, paste all of `schema.sql`, and click **Run**. Run it once; running it a second time will complain that the rules already exist.
 3. Open your app's `#admin` page later (step 4) and change the admin PIN from `1234` on the **Settings** tab.
 
-**Already ran the first version of `schema.sql`?** Run `upgrade.sql` once instead of starting over. It adds map hints and the admin editing tools without touching your data.
+**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting). They keep your data.
 
 ### 2. Add spots, hints and teams (on the admin screen)
 
@@ -51,7 +51,7 @@ To test hints quickly, temporarily set **Minutes per hint token** to 1 on the Se
 1. Give each team its code. One dedicated phone per team is simplest, but any number of teammates can join with the same code and see the same progress.
 2. On the admin screen, set the hunt length and tap **Start the hunt**. Team phones switch over automatically within about 15 seconds.
 3. You can watch finds and hint use live, and push the end time out if needed.
-4. When everyone's back, tap **Close hunt and open voting** and put `#show` on the big screen. Walk through each spot while people vote on their phones. Anyone can vote, not just team phones; they pick which team they were on so they can't vote for themselves.
+4. When everyone's back, tap **Close hunt and open voting** and put `#show` on the big screen. Walk through each spot while people vote on their phones. Anyone with the link can vote, one vote per spot per phone, for any photo, including their own team's.
 5. Tap **Close voting and show results**. The `#show` screen now shows vote counts on each slide and the final leaderboard on the last slide.
 
 ## Scoring

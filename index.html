@@ -161,8 +161,6 @@ p { margin: 0 0 12px; max-width: 62ch; }
 /* Show whole photos, portrait or landscape, in a same-size box */
 .vote-card img { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--paper); border-radius: 2px; }
 .vote-hit { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
-.vote-card.own { opacity: .6; cursor: default; }
-.vote-card.own .vote-hit { cursor: default; }
 .zoom {
   position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border-radius: 50%;
   border: 0; background: rgba(10, 14, 20, .65); color: #fff; display: grid; place-items: center; cursor: pointer;
@@ -344,14 +342,12 @@ const S = {
   game: null, locations: [], teams: [], hintLevels: {},
   team: JSON.parse(store.get('ph_team') || 'null'),
   voterId: store.get('ph_voter') || (() => { const id = uuid(); store.set('ph_voter', id); return id; })(),
-  voterTeam: Number(store.get('ph_voter_team')) || null,
   mySubs: {}, myHints: [], myVotes: {},
   allSubs: [], hintUses: [], votes: [],
   openSpot: null, uploading: false,
   slide: 0, adminPin: null, admin: null, adminTab: 'game', adminSpots: [], edit: null,
   lastSig: ''
 };
-if (S.team && !S.voterTeam) S.voterTeam = S.team.id;
 
 const publicUrl = path => sb.storage.from(CONFIG.BUCKET).getPublicUrl(path).data.publicUrl;
 const route = () => (location.hash || '').replace(/^#\/?/, '');
@@ -461,9 +457,7 @@ async function joinTeam(code) {
   const { data, error } = await sb.rpc('join_team', { p_code: code });
   if (error) throw error;
   S.team = { ...data, code: code.trim().toUpperCase() };
-  S.voterTeam = data.id;
   store.set('ph_team', JSON.stringify(S.team));
-  store.set('ph_voter_team', String(data.id));
   await loadMine();
 }
 function leaveTeam() {
@@ -517,7 +511,7 @@ async function useHint(loc) {
 async function vote(locId, teamId) {
   const prev = S.myVotes[locId];
   S.myVotes[locId] = teamId; render();
-  const { error } = await sb.rpc('cast_vote', { p_voter: S.voterId, p_voter_team: S.voterTeam, p_location: locId, p_team: teamId });
+  const { error } = await sb.rpc('cast_vote', { p_voter: S.voterId, p_location: locId, p_team: teamId });
   if (error) { S.myVotes[locId] = prev; toast(errMsg(error), true); render(); }
 }
 
@@ -682,24 +676,11 @@ function spotSheet(loc) {
 
 function viewVoting() {
   const out = [];
-  if (!S.voterTeam || !S.teams.find(t => t.id === S.voterTeam)) {
-    out.push(h('div', { class: 'panel' },
-      h('h2', {}, 'Which team were you on?'),
-      h('p', { class: 'muted' }, 'You can’t vote for your own team’s photos.'),
-      h('div', { class: 'row' }, S.teams.map(t => h('button', { class: 'btn ghost', onclick: () => {
-        S.voterTeam = t.id; store.set('ph_voter_team', String(t.id)); render();
-      } }, dot(t.color), t.name)))
-    ));
-    return out;
-  }
-  const mine = S.teams.find(t => t.id === S.voterTeam);
   const voted = Object.keys(S.myVotes).length;
-  const votable = S.locations.filter(l => S.allSubs.some(s => s.location_id === l.id && s.team_id !== S.voterTeam)).length;
+  const votable = S.locations.filter(l => S.allSubs.some(s => s.location_id === l.id)).length;
   out.push(h('div', { class: 'panel' },
     h('h2', {}, 'Vote for the best recreation of each spot'),
-    h('p', {}, `You’ve voted on ${voted} of ${votable} spots. Tap a photo to vote; tap another to change your vote. Use the corner icon to see a photo full size.`),
-    h('p', { class: 'muted small' }, 'Voting as a member of ', h('strong', {}, mine.name), '. ',
-      h('button', { class: 'linkish', onclick: () => { S.voterTeam = null; store.del('ph_voter_team'); render(); } }, 'Change team'))
+    h('p', {}, `You’ve voted on ${voted} of ${votable} spots. Tap a photo to vote; tap another to change your vote. Use the corner icon to see a photo full size.`)
   ));
   S.locations.forEach((loc, i) => {
     const subs = S.allSubs.filter(s => s.location_id === loc.id);
@@ -710,14 +691,12 @@ function viewVoting() {
         h('img', { class: 'orig-thumb', src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' })),
       subs.length ? h('div', { class: 'vote-grid' }, subs.map(s => {
         const team = S.teams.find(t => t.id === s.team_id) || { name: 'Unknown', color: '#888' };
-        const own = s.team_id === S.voterTeam;
         const picked = S.myVotes[loc.id] === s.team_id;
-        return h('div', { class: 'vote-card' + (picked ? ' picked' : '') + (own ? ' own' : '') },
-          h('button', { class: 'vote-hit', type: 'button', disabled: own, 'aria-pressed': picked ? 'true' : 'false',
-              'aria-label': own ? `${team.name} (your team)` : `Vote for ${team.name}`,
-              onclick: own ? null : () => vote(loc.id, s.team_id) },
+        return h('div', { class: 'vote-card' + (picked ? ' picked' : '') },
+          h('button', { class: 'vote-hit', type: 'button', 'aria-pressed': picked ? 'true' : 'false',
+              'aria-label': `Vote for ${team.name}`, onclick: () => vote(loc.id, s.team_id) },
             h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`, loading: 'lazy' }),
-            h('div', { class: 'who' }, dot(team.color), team.name, own ? ' (yours)' : '', picked ? ' ✓ Your vote' : '')),
+            h('div', { class: 'who' }, dot(team.color), team.name, picked ? ' ✓ Your vote' : '')),
           h('button', { class: 'zoom', type: 'button', 'aria-label': `See ${team.name}’s photo full size`,
               onclick: () => openLightbox(publicUrl(s.photo_path), `${team.name}: ${loc.name}`) }, zoomIcon()));
       })) : h('p', { class: 'muted' }, 'No team found this one.')
