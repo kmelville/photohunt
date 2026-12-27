@@ -223,7 +223,12 @@ table.detail tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
 .toast.bad { background: var(--danger); color: #fff; }
 
 /* Maps */
+.hintmap, .edmap { isolation: isolate; } /* keep map layers below the popups */
 .hintmap { height: 240px; border-radius: 4px; margin: 8px 0; border: 1px solid var(--line); }
+.hintmap.areamap { height: 320px; }
+.corner { width: 24px; height: 24px; border-radius: 50%; background: #0f6e6e; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.mid { width: 14px; height: 14px; margin: 5px; border-radius: 50%; background: #fff; border: 3px solid #0f6e6e; }
+.field textarea { padding: 10px 14px; border: 2px solid var(--line); border-radius: 6px; background: var(--sheet); color: inherit; font-family: inherit; resize: vertical; }
 .edmap { height: 380px; border-radius: 6px; border: 1px solid var(--line); margin: 8px 0; }
 .leaflet-container { font: 14px/1.4 "Atkinson Hyperlegible", system-ui, sans-serif; }
 .pin { width: 22px; height: 22px; border-radius: 50%; background: #c8372d; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
@@ -354,6 +359,7 @@ const S = {
   allSubs: [], hintUses: [], votes: [],
   openSpot: null, uploading: false,
   slide: 0, adminPin: null, admin: null, adminTab: 'game', adminSpots: [], edit: null,
+  area: { pts: [], note: '' }, areaReady: false, areaOpen: null, areaEdit: null,
   lastSig: ''
 };
 
@@ -423,7 +429,7 @@ async function loadAdmin() {
 async function refreshAll() {
   await loadGame();
   if (!S.game) return;
-  await loadBasics();
+  await Promise.all([loadBasics(), loadArea()]);
   const r = route();
   const p = S.game.phase;
   if (r === 'admin') await loadAdmin();
@@ -603,6 +609,7 @@ function viewPlayer() {
       h('h2', {}, 'You’re in. The hunt hasn’t started yet.'),
       h('p', {}, 'Keep this page open. It switches to the photos as soon as the hunt begins.'),
       h('button', { class: 'linkish', onclick: () => { leaveTeam(); render(); } }, 'Switch team')));
+    if (S.team) app.push(areaPanel(S.areaOpen !== false));
     return app;
   }
   if (g.phase === 'hunt') {
@@ -627,6 +634,7 @@ function viewHunt() {
     out.push(h('p', { class: 'muted' }, 'No spots have been added yet.'));
     return out;
   }
+  out.push(areaPanel(S.areaOpen === true));
   out.push(h('p', { class: 'muted small' }, 'Tap a photo to see it full size, use a hint, or submit your recreation.'));
   out.push(h('div', { class: 'grid' }, S.locations.map((loc, i) => {
     const sub = S.mySubs[loc.id];
@@ -848,10 +856,11 @@ function viewAdmin() {
     return out;
   }
   out.push(h('div', { class: 'tabs', role: 'tablist' },
-    [['game', 'Run the game'], ['spots', 'Spots and hints'], ['teams', 'Teams'], ['settings', 'Settings']].map(([k, label]) =>
+    [['game', 'Run the game'], ['spots', 'Spots and hints'], ['area', 'Play area'], ['teams', 'Teams'], ['settings', 'Settings']].map(([k, label]) =>
       h('button', { role: 'tab', 'aria-selected': S.adminTab === k ? 'true' : 'false',
-        onclick: () => { S.adminTab = k; S.edit = null; render(); } }, label))));
+        onclick: () => { S.adminTab = k; S.edit = null; S.areaEdit = null; render(); } }, label))));
   if (S.adminTab === 'spots') return out.concat(viewAdminSpots());
+  if (S.adminTab === 'area') return out.concat(viewAdminArea());
   if (S.adminTab === 'teams') return out.concat(viewAdminTeams());
   if (S.adminTab === 'settings') return out.concat(viewAdminSettings());
 
@@ -975,6 +984,7 @@ function initHintMaps() {
       m.fitBounds(el._bounds, { padding: [16, 16] });
       tiles(m);
       el._map = m;
+      if (hasArea()) L.polygon(S.area.pts, { color: '#0f6e6e', weight: 2, opacity: 0.6, dashArray: '6 6', fill: false, interactive: false }).addTo(m);
       L.circle([lat, lng], { radius: r, color: '#b07d00', weight: 3, fillColor: '#f2b705', fillOpacity: 0.22 }).addTo(m);
       setTimeout(() => { m.invalidateSize(); m.fitBounds(el._bounds, { padding: [16, 16] }); }, 250);
     } catch (e) { console.warn('Hint map failed', e); }
@@ -1284,6 +1294,151 @@ function viewAdminSettings() {
   ];
 }
 
+/* ---------- play area ---------- */
+async function loadArea() {
+  // Loaded separately so the app still works if upgrade-4.sql hasn't been run yet
+  const { data, error } = await sb.from('game').select('boundary,area_note').eq('id', 1).maybeSingle();
+  S.areaReady = !error;
+  if (!error && data) S.area = { pts: Array.isArray(data.boundary) ? data.boundary : [], note: data.area_note || '' };
+}
+const hasArea = () => S.area.pts.length >= 3;
+
+function insideArea(lat, lng, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [yi, xi] = pts[i], [yj, xj] = pts[j];
+    if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function areaPanel(open) {
+  if (!hasArea() && !S.area.note) return null;
+  return h('div', { class: 'panel areabox' },
+    h('div', { class: 'row', style: 'justify-content:space-between' },
+      h('h2', { style: 'margin:0' }, 'Play area'),
+      h('button', { class: 'btn ghost', type: 'button', 'aria-expanded': open ? 'true' : 'false',
+        onclick: () => { S.areaOpen = !open; render(); } }, open ? 'Hide' : 'Show')),
+    open ? h('div', { style: 'margin-top:10px' },
+      S.area.note ? h('p', {}, S.area.note) : null,
+      hasArea() ? h('div', { class: 'hintmap areamap', 'data-areamap': '1' }) : null,
+      hasArea() ? h('button', { class: 'linkish', type: 'button',
+        onclick: e => showMe(e.target.closest('.areabox').querySelector('.areamap')) }, 'Show where we are') : null) : null);
+}
+
+function initAreaMaps() {
+  if (!window.L || !hasArea()) return;
+  document.querySelectorAll('[data-areamap]').forEach(el => {
+    try {
+      el._bounds = L.latLngBounds(S.area.pts);
+      const m = L.map(el, { scrollWheelZoom: false });
+      m.fitBounds(el._bounds, { padding: [16, 16] });
+      tiles(m);
+      el._map = m;
+      L.polygon(S.area.pts, { color: '#0f6e6e', weight: 3, fillColor: '#0f6e6e', fillOpacity: 0.12, interactive: false }).addTo(m);
+      setTimeout(() => { m.invalidateSize(); m.fitBounds(el._bounds, { padding: [16, 16] }); }, 250);
+    } catch (e) { console.warn('Play area map failed', e); }
+  });
+}
+
+/* ---------- admin: play area editor ---------- */
+function viewAdminArea() {
+  if (!S.areaReady) return [h('div', { class: 'panel' }, h('h2', {}, 'Play area'),
+    h('p', {}, 'Run upgrade-4.sql in Supabase’s SQL Editor first, then refresh this page.'))];
+  if (!S.areaEdit) S.areaEdit = { pts: S.area.pts.map(p => [...p]), note: S.area.note, view: null, saving: false, dragAt: 0 };
+  const A = S.areaEdit;
+  const note = h('textarea', { rows: '3', placeholder: 'All photos were taken inside this outline, from places open to the public.',
+    oninput: e => { A.note = e.target.value; } });
+  note.value = A.note;
+  return [h('div', { class: 'panel' },
+    h('h2', {}, 'Play area'),
+    h('p', { class: 'muted small' }, 'Click the map to add corners, going around the edge in order. Drag a corner to move it, or click it to remove it. Drag a small dot between corners to add a new one there.'),
+    h('div', { id: 'areamap', class: 'edmap' }),
+    h('p', { id: 'areainfo', role: 'status' }),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { A.pts.pop(); drawAreaEditor(); } }, 'Remove last corner'),
+      twoTap('Clear outline', 'Tap again to clear', async () => { A.pts = []; drawAreaEditor(); })),
+    h('div', { style: 'margin-top:18px' }, field('Note for players (optional)', note)),
+    h('button', { class: 'btn flag', type: 'button', disabled: A.saving, onclick: saveArea }, A.saving ? 'Saving…' : 'Save play area'),
+    h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Players see nothing here until you save. The red pins are your spots, and only you can see them.'))];
+}
+
+function areaInfo() {
+  const el = document.getElementById('areainfo'), A = S.areaEdit;
+  if (!el || !A) return;
+  el.className = 'small';
+  if (A.pts.length < 3) {
+    el.textContent = A.pts.length ? `Add at least ${3 - A.pts.length} more to make an outline.` : 'No outline yet.';
+    return;
+  }
+  const outside = S.adminSpots.filter(s => s.lat != null && !insideArea(s.lat, s.lng, A.pts)).map(s => s.name);
+  if (outside.length) { el.className = 'small err'; el.textContent = `Outside the outline: ${outside.join(', ')}`; }
+  else el.textContent = `${A.pts.length} corners. Every spot with a location is inside the outline.`;
+}
+
+function drawAreaEditor() {
+  const A = S.areaEdit; if (!A || !A._map) return;
+  A._layers.clearLayers();
+  const shape = L.polygon(A.pts, { color: '#0f6e6e', weight: 3, fillColor: '#0f6e6e', fillOpacity: 0.12, interactive: false }).addTo(A._layers);
+  S.adminSpots.forEach(s => {
+    if (s.lat != null) L.circleMarker([s.lat, s.lng], { radius: 6, color: '#ffffff', weight: 2, fillColor: '#c8372d', fillOpacity: 1, interactive: false }).addTo(A._layers);
+  });
+  const handle = (ll, cls, size) => L.marker(ll, { draggable: true,
+    icon: L.divIcon({ className: '', html: `<div class="${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] }) }).addTo(A._layers);
+  const at = mk => { const p = mk.getLatLng(); return [+p.lat.toFixed(6), +p.lng.toFixed(6)]; };
+  // Redraw after the browser finishes the drag, so its trailing click can't add a corner
+  const done = () => { A.dragAt = Date.now(); setTimeout(drawAreaEditor, 0); };
+
+  A.pts.forEach((p, i) => {
+    const mk = handle(p, 'corner', 24);
+    mk.on('drag', () => { A.pts[i] = at(mk); shape.setLatLngs(A.pts); });
+    mk.on('dragend', () => { A.pts[i] = at(mk); done(); });
+    mk.on('click', () => { if (Date.now() - A.dragAt < 300) return; A.pts.splice(i, 1); drawAreaEditor(); });
+  });
+  if (A.pts.length >= 3) A.pts.forEach((p, i) => {
+    const q = A.pts[(i + 1) % A.pts.length];
+    const mk = handle([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], 'mid', 24);
+    const withNew = () => [...A.pts.slice(0, i + 1), at(mk), ...A.pts.slice(i + 1)];
+    mk.on('drag', () => shape.setLatLngs(withNew()));
+    mk.on('dragend', () => { A.pts = withNew(); done(); });
+  });
+  areaInfo();
+}
+
+function initAreaEditor() {
+  const el = document.getElementById('areamap'), A = S.areaEdit;
+  if (!el || !A || !window.L) return;
+  const m = L.map(el);
+  const known = [...A.pts, ...S.adminSpots.filter(s => s.lat != null).map(s => [s.lat, s.lng])];
+  if (A.view) m.setView(A.view.c, A.view.z);
+  else if (known.length) m.fitBounds(L.latLngBounds(known), { padding: [40, 40], maxZoom: 15 });
+  else m.setView([39.5, -98.35], 4);
+  tiles(m);
+  A._map = m; A._layers = L.layerGroup().addTo(m);
+  m.on('moveend', () => { A.view = { c: m.getCenter(), z: m.getZoom() }; });
+  m.on('click', ev => {
+    if (Date.now() - A.dragAt < 300) return;
+    A.pts.push([+ev.latlng.lat.toFixed(6), +ev.latlng.lng.toFixed(6)]);
+    drawAreaEditor();
+  });
+  drawAreaEditor();
+  setTimeout(() => m.invalidateSize(), 150);
+}
+
+async function saveArea() {
+  const A = S.areaEdit;
+  if (A.pts.length > 0 && A.pts.length < 3) { toast('An outline needs at least 3 corners.', true); return; }
+  A.saving = true; render();
+  try {
+    const { error } = await sb.rpc('admin_save_area', { p_pin: S.adminPin, p_boundary: A.pts, p_note: A.note });
+    if (error) throw error;
+    await loadArea();
+    S.areaEdit = null;
+    toast('Play area saved.');
+  } catch (e) { toast(errMsg(e), true); A.saving = false; }
+  render();
+}
+
 /* ---------- render loop ---------- */
 function render() {
   const app = document.getElementById('app');
@@ -1304,12 +1459,14 @@ function render() {
   }
   const scrollY = window.scrollY;
   const sheetScroll = document.querySelector('.sheet')?.scrollTop;
-  app.replaceChildren(...nodes);
+  app.replaceChildren(...nodes.filter(Boolean));
   window.scrollTo(0, scrollY);
   const sheet = document.querySelector('.sheet');
   if (sheet && sheetScroll) sheet.scrollTop = sheetScroll;
   initHintMaps();
   initEditorMap();
+  initAreaMaps();
+  initAreaEditor();
   document.title = S.game?.title || 'Photo Hunt';
 }
 
@@ -1317,7 +1474,7 @@ function signature() {
   const g = S.game || {};
   return JSON.stringify([route(), g.phase, g.hunt_ends_at, g.hunt_started_at, S.locations.length, S.teams.length,
     S.allSubs.length, S.votes.length, Object.keys(S.mySubs).length, S.myHints.length,
-    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast, S.admin.teams.length], S.adminSpots.length]);
+    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast, S.admin.teams.length], S.adminSpots.length, S.area, S.areaReady]);
 }
 
 async function poll() {
@@ -1327,11 +1484,11 @@ async function poll() {
     const sig = signature();
     const el = document.activeElement;
     const typing = el && document.getElementById('app').contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-    if (sig !== S.lastSig && !typing && !S.edit) { S.lastSig = sig; render(); }
+    if (sig !== S.lastSig && !typing && !S.edit && !S.areaEdit) { S.lastSig = sig; render(); }
   } catch (e) { console.warn(e); }
 }
 
-window.addEventListener('hashchange', async () => { S.slide = 0; S.openSpot = null; await poll(); render(); });
+window.addEventListener('hashchange', async () => { S.slide = 0; S.openSpot = null; S.edit = null; S.areaEdit = null; await poll(); render(); });
 window.addEventListener('keydown', e => {
   if (document.querySelector('.lightbox')) { if (e.key === 'Escape') closeLightbox(); return; }
   if (e.key === 'Escape' && S.openSpot) { S.openSpot = null; render(); }

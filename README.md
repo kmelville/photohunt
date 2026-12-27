@@ -22,13 +22,14 @@ All three use the same link.
 2. Open **SQL Editor**, paste all of `schema.sql`, and click **Run**. Run it once; running it a second time will complain that the rules already exist.
 3. Open your app's `#admin` page later (step 4) and change the admin PIN from `1234` on the **Settings** tab.
 
-**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting), then `upgrade-3.sql` (Reset game fix). They keep your data.
+**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting), then `upgrade-3.sql` (Reset game fix), then `upgrade-4.sql` (play area). They keep your data.
 
 ### 2. Add spots, hints and teams (on the admin screen)
 
 Everything is done from `your-link/#admin` once the app is online (steps 3 and 4), so you never need to edit the database.
 
 - **Spots and hints**: click **Add a spot**, give it a name and order, and choose the photo. If the photo has location data, the pin drops onto the map automatically; otherwise click the map where you stood, or paste coordinates from Google Maps, and drag the pin to fine-tune. Each spot starts with two map hints, a 200 m circle and then a 50 m circle. Each circle is placed at random so the spot is inside it but not at the center. You can resize them, add an optional note, move a circle, or add up to five hints.
+- **Play area**: click around the edge of the area to draw an outline, and add an optional note. Teams see it while they wait and from a **Play area** panel during the hunt, and it's drawn faintly behind each hint circle. The editor warns you if a spot falls outside the outline.
 - **Teams**: the schema adds three sample teams. Rename them, pick colors, and set short codes on the **Teams** tab.
 - **Settings**: game title, hint timing, and point values.
 

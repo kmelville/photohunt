@@ -22,6 +22,8 @@ create table if not exists public.game (
   speed_bonus       int[] not null default '{5,3,1}',  -- 1st, 2nd, 3rd team to find a spot
   hint_cost         int  not null default 2,           -- subtracted per hint used on a spot you find
   points_per_vote   int  not null default 2,
+  boundary          jsonb not null default '[]'::jsonb,  -- play area corners: [[lat, lng], ...]
+  area_note         text,
   admin_pin_hash    text not null
 );
 
@@ -100,7 +102,8 @@ revoke all on public.game, public.locations, public.hints, public.teams,
 -- Game settings (everything except the admin PIN hash)
 create policy "read game" on public.game for select using (true);
 grant select (id, title, phase, hunt_started_at, hunt_ends_at, hint_interval_min,
-              points_found, speed_bonus, hint_cost, points_per_vote)
+              points_found, speed_bonus, hint_cost, points_per_vote,
+              boundary, area_note)
   on public.game to anon, authenticated;
 
 -- Spots and team names are public; team join codes are not
@@ -542,6 +545,24 @@ begin
   update public.game set admin_pin_hash = crypt(p_new, gen_salt('bf')) where id = 1;
 end $$;
 
+create or replace function public.admin_save_area(p_pin text, p_boundary jsonb, p_note text)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not public._is_admin(p_pin) then raise exception 'Wrong admin PIN.'; end if;
+  if p_boundary is null or jsonb_typeof(p_boundary) <> 'array' then
+    raise exception 'The outline is not valid.';
+  end if;
+  if jsonb_array_length(p_boundary) in (1, 2) or jsonb_array_length(p_boundary) > 200 then
+    raise exception 'An outline needs between 3 and 200 corners.';
+  end if;
+  update public.game
+     set boundary = p_boundary, area_note = nullif(trim(p_note), '')
+   where id = 1;
+end $$;
+
 grant execute on function
   public.join_team(text),
   public.hint_levels(),
@@ -561,7 +582,8 @@ grant execute on function
   public.admin_save_team(text, jsonb),
   public.admin_delete_team(text, int),
   public.admin_save_settings(text, jsonb),
-  public.admin_change_pin(text, text)
+  public.admin_change_pin(text, text),
+  public.admin_save_area(text, jsonb, text)
 to anon, authenticated;
 
 -- ---------------------------------------------------------------------
