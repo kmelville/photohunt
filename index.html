@@ -112,6 +112,10 @@ p { margin: 0 0 12px; max-width: 62ch; }
   font-weight: 700; font-size: 14px; padding: 2px 8px; border-radius: 2px;
 }
 
+.tag.unsent { background: #b3261e; color: #fff; }
+.held { margin-bottom: 10px; }
+.held p { margin: 8px 0; }
+
 /* Buttons */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -361,7 +365,7 @@ const S = {
   allSubs: [], hintUses: [], votes: [],
   openSpot: null, uploading: false,
   slide: 0, adminPin: null, admin: null, adminTab: 'game', adminSpots: [], edit: null,
-  area: { pts: [], note: '' }, areaReady: false, areaOpen: null, areaEdit: null,
+  area: { pts: [], note: '' }, areaReady: false, areaOpen: null, areaEdit: null, voteBonus: [10, 5, 2], pending: {},
   lastSig: ''
 };
 
@@ -431,7 +435,7 @@ async function loadAdmin() {
 async function refreshAll() {
   await loadGame();
   if (!S.game) return;
-  await Promise.all([loadBasics(), loadArea()]);
+  await Promise.all([loadBasics(), loadArea(), loadVotePoints()]);
   const r = route();
   const p = S.game.phase;
   if (r === 'admin') await loadAdmin();
@@ -444,6 +448,18 @@ async function refreshAll() {
 }
 
 /* ---------- scoring ---------- */
+// Vote placement for one spot. Tied teams share the higher place and each get its
+// full points; the places they used up are skipped (1st, 1st, 3rd). No votes, no points.
+function votePlaces(locId) {
+  const counts = Object.fromEntries(S.teams.map(t => [t.id, 0]));
+  S.votes.forEach(v => { if (v.location_id === locId && v.team_id in counts) counts[v.team_id] += 1; });
+  const all = Object.values(counts);
+  return Object.fromEntries(Object.entries(counts).map(([id, n]) => {
+    const place = n ? 1 + all.filter(x => x > n).length : 0;
+    return [id, { votes: n, place, tied: n > 0 && all.filter(x => x === n).length > 1, pts: n ? (S.voteBonus[place - 1] || 0) : 0 }];
+  }));
+}
+
 function computeScores() {
   const g = S.game;
   const bonus = g.speed_bonus || [];
@@ -451,13 +467,14 @@ function computeScores() {
   for (const loc of S.locations) {
     const subs = S.allSubs.filter(s => s.location_id === loc.id)
       .sort((a, b) => new Date(a.first_submitted_at) - new Date(b.first_submitted_at));
+    const places = votePlaces(loc.id);
     for (const t of S.teams) {
       const r = rows[t.id];
       const i = subs.findIndex(s => s.team_id === t.id);
       const hintsUsed = S.hintUses.filter(u => u.team_id === t.id && u.location_id === loc.id).length;
-      const votes = S.votes.filter(v => v.team_id === t.id && v.location_id === loc.id).length;
+      const vp = places[t.id], votes = vp.votes;
       const d = { loc, found: i >= 0, place: i + 1, time: i >= 0 ? subs[i].first_submitted_at : null,
-                  hintsUsed, votes, base: 0, speed: 0, penalty: 0, hunt: 0, votePts: votes * g.points_per_vote };
+                  hintsUsed, votes, base: 0, speed: 0, penalty: 0, hunt: 0, votePts: vp.pts, votePlace: vp.place, voteTied: vp.tied };
       if (d.found) {
         d.base = g.points_found;
         d.speed = bonus[i] || 0;
@@ -486,6 +503,7 @@ async function joinTeam(code) {
   await loadMine();
 }
 function leaveTeam() {
+  Object.keys(S.pending).forEach(dropPending);
   S.team = null; S.mySubs = {}; S.myHints = [];
   store.del('ph_team');
 }
@@ -504,24 +522,63 @@ async function compress(file, max = 1600, quality = 0.85) {
   } catch { return null; } finally { URL.revokeObjectURL(url); }
 }
 
+function withTimeout(promise, ms = 45000) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('The connection is too slow right now.')), ms); })])
+    .finally(() => clearTimeout(t));
+}
+function dropPending(locId) {
+  const p = S.pending[locId];
+  if (p) URL.revokeObjectURL(p.url);
+  delete S.pending[locId];
+}
+
 async function submitPhoto(loc, file) {
   S.uploading = true; render();
+  let out = await compress(file);
+  if (!out) { // couldn't decode in the browser (e.g. some HEIC) — upload as-is
+    const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+    out = { blob: file, ext, type: file.type || 'image/jpeg' };
+  }
+  dropPending(loc.id);
+  S.pending[loc.id] = { ...out, url: URL.createObjectURL(out.blob), path: null, error: '' };
+  await sendPending(loc);
+}
+
+// Sends a photo that's being held on this phone. It stays held until the database confirms it.
+async function sendPending(loc) {
+  const p = S.pending[loc.id];
+  if (!p || !S.team) { S.uploading = false; render(); return; }
+  S.uploading = true; p.error = ''; render();
   try {
-    let out = await compress(file);
-    if (!out) { // couldn't decode in the browser (e.g. some HEIC) — upload as-is
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-      out = { blob: file, ext, type: file.type || 'image/jpeg' };
+    if (!p.path) {
+      const path = `submissions/${S.team.id}/${loc.id}-${Date.now()}.${p.ext}`;
+      const up = await withTimeout(sb.storage.from(CONFIG.BUCKET).upload(path, p.blob, { contentType: p.type, upsert: false }));
+      if (up.error) throw up.error;
+      p.path = path; // uploaded: a retry only needs to record it
     }
-    const path = `submissions/${S.team.id}/${loc.id}-${Date.now()}.${out.ext}`;
-    const up = await sb.storage.from(CONFIG.BUCKET).upload(path, out.blob, { contentType: out.type, upsert: false });
-    if (up.error) throw up.error;
-    const { data, error } = await sb.rpc('submit_photo', { p_code: S.team.code, p_location: loc.id, p_path: path });
+    const { data, error } = await withTimeout(sb.rpc('submit_photo', { p_code: S.team.code, p_location: loc.id, p_path: p.path }));
     if (error) throw error;
     S.mySubs[loc.id] = data;
+    dropPending(loc.id);
     toast(`Photo submitted for ${loc.name}.`);
-  } catch (e) { toast(errMsg(e), true); }
+  } catch (e) {
+    const m = errMsg(e);
+    p.error = /fetch|network|load failed/i.test(m) ? 'No connection right now.' : m;
+    toast('Photo not sent. It’s saved here so you can try again.', true);
+  }
   S.uploading = false; render();
 }
+
+async function retryAllPending() {
+  if (S.uploading || !S.team || !S.game || S.game.phase !== 'hunt') return;
+  for (const id of Object.keys(S.pending)) {
+    const loc = S.locations.find(l => l.id === Number(id));
+    if (loc) await sendPending(loc);
+  }
+}
+window.addEventListener('online', retryAllPending);
+window.addEventListener('beforeunload', e => { if (Object.keys(S.pending).length) { e.preventDefault(); e.returnValue = ''; } });
 
 async function useHint(loc) {
   try {
@@ -643,7 +700,7 @@ function viewHunt() {
     const used = S.myHints.filter(x => x.location_id === loc.id).length;
     return h('button', { class: 'frame' + (sub ? ' found' : ''), onclick: () => { S.openSpot = loc.id; render(); } },
       h('img', { src: publicUrl(loc.photo_path), alt: `Original photo for ${loc.name}`, loading: 'lazy' }),
-      sub ? h('span', { class: 'tag' }, 'Found') : null,
+      S.pending[loc.id] ? h('span', { class: 'tag unsent' }, S.uploading ? 'Sending…' : 'Not sent') : sub ? h('span', { class: 'tag' }, 'Found') : null,
       h('div', { class: 'num' }, i + 1),
       h('div', { class: 'meta' }, loc.name, used ? `, ${used} hint${used > 1 ? 's' : ''}` : '')
     );
@@ -667,12 +724,13 @@ function spotSheet(loc) {
   else if (left <= 0) { hintDisabled = true; hintBtnLabel = maxHints ? 'No more hints for this spot' : 'No hints for this spot'; }
   else if (t.available <= 0) { hintDisabled = true; hintBtnLabel = 'No hint tokens yet'; }
 
-  const takeBtn = h('button', { class: 'btn flag block', disabled: S.uploading, onclick: () => {
+  const held = S.pending[loc.id];
+  const takeBtn = h('button', { class: held ? 'btn ghost block' : 'btn flag block', disabled: S.uploading, onclick: () => {
       const cam = document.getElementById('camera');
       cam.value = '';
       cam.onchange = () => { const f = cam.files && cam.files[0]; if (f) submitPhoto(loc, f); };
       cam.click();
-    } }, S.uploading ? 'Uploading…' : (sub ? 'Replace our photo' : 'Take our recreation photo'));
+    } }, S.uploading ? 'Uploading…' : held ? 'Take a different photo' : (sub ? 'Replace our photo' : 'Take our recreation photo'));
 
   return h('div', { class: 'sheet-back', onclick: e => { if (e.target === e.currentTarget) close(); } },
     h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': loc.name },
@@ -684,7 +742,11 @@ function spotSheet(loc) {
       h('p', { class: 'muted small', style: 'margin-top:6px' }, 'Tap the photo to open it full size and zoom in.'),
 
       h('h2', {}, 'Your recreation'),
-      sub ? h('div', {},
+      held ? h('div', { class: 'held' },
+        h('img', { class: 'mine', src: held.url, alt: 'Your photo, not sent yet' }),
+        S.uploading ? h('p', {}, 'Sending…') : h('p', {}, h('strong', { class: 'err' }, 'Not sent yet. '), held.error, ' Your photo is saved as long as this page stays open.'),
+        h('button', { class: 'btn flag block', type: 'button', disabled: S.uploading, onclick: () => sendPending(loc) }, 'Try again'))
+      : sub ? h('div', {},
         h('img', { class: 'mine', src: publicUrl(sub.photo_path), alt: 'Your team’s photo' }),
         h('p', { class: 'muted small', style: 'margin-top:6px' },
           `Found at ${fmtTime(sub.first_submitted_at)}. Replacing the photo keeps your original time.`))
@@ -745,7 +807,7 @@ function spotDetail(r) {
       h('td', { class: 'n' }, d.found ? d.base : dash.cloneNode(true)),
       h('td', { class: 'n' }, d.speed ? `+${d.speed}` : dash.cloneNode(true)),
       h('td', { class: 'n' }, d.hintsUsed ? (d.found ? `${d.hintsUsed} (−${d.penalty})` : `${d.hintsUsed} (no cost)`) : dash.cloneNode(true)),
-      h('td', { class: 'n' }, d.votes ? `${d.votes} (+${d.votePts})` : '0'),
+      h('td', { class: 'n' }, d.votes ? `${d.votes}, ${d.voteTied ? 'tied ' : ''}${ordinal(d.votePlace)} (+${d.votePts})` : '0'),
       h('td', { class: 'n' }, h('strong', {}, d.total))
     ))),
     h('tfoot', {}, h('tr', {},
@@ -789,6 +851,11 @@ function viewResults() {
   return [h('div', { class: 'panel' }, h('h2', {}, 'Final scores'), leaderboard())];
 }
 
+function voteLabel(v) {
+  if (!v || !v.votes) return '0 votes';
+  return `${v.votes} vote${v.votes === 1 ? '' : 's'}, ${v.tied ? 'tied ' : ''}${ordinal(v.place)} (+${v.pts})`;
+}
+
 /* Presentation screen: #show */
 function viewShow() {
   const g = S.game;
@@ -818,8 +885,7 @@ function viewShow() {
   }
   const loc = S.locations[S.slide];
   const subs = S.allSubs.filter(s => s.location_id === loc.id);
-  const counts = {};
-  S.votes.filter(v => v.location_id === loc.id).forEach(v => counts[v.team_id] = (counts[v.team_id] || 0) + 1);
+  const places = votePlaces(loc.id);
   wrap.append(
     h('h1', { class: 'title' }, `${S.slide + 1}. ${loc.name}`),
     h('div', { class: 'stage' },
@@ -830,7 +896,7 @@ function viewShow() {
           h('img', { src: publicUrl(s.photo_path), alt: `${team.name}’s recreation`,
             onclick: () => openLightbox(publicUrl(s.photo_path), `${team.name}: ${loc.name}`) }),
           h('div', { class: 'who' }, dot(team.color), team.name,
-            g.phase === 'results' ? h('span', { class: 'votes' }, `${counts[s.team_id] || 0} vote${counts[s.team_id] === 1 ? '' : 's'}`) : null));
+            g.phase === 'results' ? h('span', { class: 'votes' }, voteLabel(places[s.team_id])) : null));
       }) : h('p', { style: 'font-size:24px' }, 'No team found this one.'))
     ),
     nav
@@ -879,7 +945,7 @@ function viewAdmin() {
       g.phase === 'hunt'
         ? h('button', { class: 'btn ghost', onclick: () => adminPhase('hunt', Number(minutes.value) || null) }, 'Update end time')
         : h('button', { class: 'btn', onclick: () => adminPhase('hunt', Number(minutes.value) || null) }, g.phase === 'setup' ? 'Start the hunt' : 'Reopen the hunt'),
-      g.phase !== 'voting' ? h('button', { class: 'btn', onclick: () => adminPhase('voting') }, 'Close hunt and open voting') : null,
+      g.phase !== 'voting' ? twoTap('Close hunt and open voting', 'Tap again to end the hunt for everyone', () => adminPhase('voting'), 'btn') : null,
       g.phase === 'voting' ? h('button', { class: 'btn flag', onclick: () => adminPhase('results') }, 'Close voting and show results') : null
     ),
     g.phase === 'voting' ? h('p', { class: 'muted small', style: 'margin-top:12px' }, `${a.votes_cast} votes cast by ${a.voters} people so far.`) : null
@@ -1194,9 +1260,9 @@ function viewSpotEditor() {
   );
 }
 
-function twoTap(label, confirmLabel, action) {
+function twoTap(label, confirmLabel, action, cls = 'btn danger') {
   let armed = false;
-  const b = h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+  const b = h('button', { class: cls, type: 'button', onclick: async () => {
     if (!armed) { armed = true; b.textContent = confirmLabel; setTimeout(() => { armed = false; b.textContent = label; }, 4000); return; }
     b.disabled = true; await action(); b.disabled = false;
   } }, label);
@@ -1267,7 +1333,7 @@ function viewAdminSettings() {
   const found = num(g.points_found);
   const bonus = h('input', { class: 'plain', value: (g.speed_bonus || []).join(', ') });
   const cost = num(g.hint_cost);
-  const perVote = num(g.points_per_vote);
+  const voteBonus = h('input', { class: 'plain', value: S.voteBonus.join(', ') });
   const newPin = h('input', { class: 'plain', type: 'password', autocomplete: 'new-password' });
   return [
     h('div', { class: 'panel' }, h('h2', {}, 'Game settings'),
@@ -1277,14 +1343,15 @@ function viewAdminSettings() {
         field('Points per spot found', found),
         field('Speed bonus', bonus, '1st, 2nd, 3rd team to find a spot'),
         field('Points lost per hint', cost, 'Only on spots the team finds'),
-        field('Points per vote', perVote)),
+        field('Vote points', voteBonus, '1st, 2nd, 3rd most votes on a spot. Tied teams each get full points.')),
       h('button', { class: 'btn', style: 'margin-top:16px', onclick: async () => {
         const { error } = await sb.rpc('admin_save_settings', { p_pin: S.adminPin, p_s: {
           title: title.value, hint_interval_min: Number(interval.value), points_found: Number(found.value),
           speed_bonus: bonus.value.split(/[ ,]+/).map(v => parseInt(v, 10)).filter(Number.isFinite),
-          hint_cost: Number(cost.value), points_per_vote: Number(perVote.value) } });
+          hint_cost: Number(cost.value), 
+          vote_bonus: voteBonus.value.split(/[ ,]+/).map(v => parseInt(v, 10)).filter(Number.isFinite) } });
         if (error) { toast(errMsg(error), true); return; }
-        await loadGame(); render(); toast('Settings saved.');
+        await Promise.all([loadGame(), loadVotePoints()]); render(); toast('Settings saved.');
       } }, 'Save settings')),
     h('div', { class: 'panel' }, h('h2', {}, 'Admin PIN'),
       h('div', { class: 'form-grid' }, field('New PIN', newPin, 'At least 4 characters')),
@@ -1302,6 +1369,11 @@ async function loadArea() {
   const { data, error } = await sb.from('game').select('boundary,area_note').eq('id', 1).maybeSingle();
   S.areaReady = !error;
   if (!error && data) S.area = { pts: Array.isArray(data.boundary) ? data.boundary : [], note: data.area_note || '' };
+}
+async function loadVotePoints() {
+  // Separate for the same reason; falls back to the default until upgrade-5.sql is run
+  const { data, error } = await sb.from('game').select('vote_bonus').eq('id', 1).maybeSingle();
+  if (!error && data && Array.isArray(data.vote_bonus)) S.voteBonus = data.vote_bonus;
 }
 const hasArea = () => S.area.pts.length >= 3;
 
@@ -1476,7 +1548,7 @@ function signature() {
   const g = S.game || {};
   return JSON.stringify([route(), g.phase, g.hunt_ends_at, g.hunt_started_at, S.locations.length, S.teams.length,
     S.allSubs.length, S.votes.length, Object.keys(S.mySubs).length, S.myHints.length,
-    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast, S.admin.teams.length], S.adminSpots.length, S.area, S.areaReady]);
+    S.admin && [S.admin.submissions.length, S.admin.hint_uses.length, S.admin.votes_cast, S.admin.teams.length], S.adminSpots.length, S.area, S.areaReady, S.voteBonus]);
 }
 
 async function poll() {

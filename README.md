@@ -22,7 +22,7 @@ All three use the same link.
 2. Open **SQL Editor**, paste all of `schema.sql`, and click **Run**. Run it once; running it a second time will complain that the rules already exist.
 3. Open your app's `#admin` page later (step 4) and change the admin PIN from `1234` on the **Settings** tab.
 
-**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting), then `upgrade-3.sql` (Reset game fix), then `upgrade-4.sql` (play area). They keep your data.
+**Already set up an earlier version?** Run the upgrade scripts you haven't run yet, in order, instead of starting over: `upgrade.sql` (map hints and admin editing), then `upgrade-2.sql` (open voting), then `upgrade-3.sql` (Reset game fix), then `upgrade-4.sql` (play area), then `upgrade-5.sql` (vote points by placement). They keep your data.
 
 ### 2. Add spots, hints and teams (on the admin screen)
 
@@ -62,7 +62,7 @@ The defaults are on the admin screen's **Settings** tab:
 - `points_found` (10): for each spot a team finds
 - `speed_bonus` ({5,3,1}): extra points for the first, second and third team to submit at a spot
 - `hint_cost` (2): subtracted per hint used on a spot, only if the team finds it (a spot never scores below zero)
-- `points_per_vote` (2): for each vote a team's recreation receives
+- **Vote points** (10, 5, 2): for the most, second-most and third-most votes on each spot. Tied teams each get the full points for the place they share, and the next place is skipped (1st, 1st, 3rd). A photo with no votes earns nothing
 - `hint_interval_min` (15): how often each team earns a hint token
 
 Replacing a photo keeps the team's original submission time, so the speed bonus goes to whoever found it first. Since a team could submit a placeholder just to claim the time, the reveal is your referee: you can see every photo on the admin screen.

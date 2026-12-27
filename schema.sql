@@ -21,7 +21,8 @@ create table if not exists public.game (
   points_found      int  not null default 10,
   speed_bonus       int[] not null default '{5,3,1}',  -- 1st, 2nd, 3rd team to find a spot
   hint_cost         int  not null default 2,           -- subtracted per hint used on a spot you find
-  points_per_vote   int  not null default 2,
+  points_per_vote   int  not null default 2,           -- no longer used
+  vote_bonus        int[] not null default '{10,5,2}', -- 1st, 2nd, 3rd most votes on a spot
   boundary          jsonb not null default '[]'::jsonb,  -- play area corners: [[lat, lng], ...]
   area_note         text,
   admin_pin_hash    text not null
@@ -103,7 +104,7 @@ revoke all on public.game, public.locations, public.hints, public.teams,
 create policy "read game" on public.game for select using (true);
 grant select (id, title, phase, hunt_started_at, hunt_ends_at, hint_interval_min,
               points_found, speed_bonus, hint_cost, points_per_vote,
-              boundary, area_note)
+              boundary, area_note, vote_bonus)
   on public.game to anon, authenticated;
 
 -- Spots and team names are public; team join codes are not
@@ -530,7 +531,10 @@ begin
     points_per_vote   = coalesce((p_s->>'points_per_vote')::int, points_per_vote),
     speed_bonus       = coalesce(
                           (select array_agg(v::int) from jsonb_array_elements_text(p_s->'speed_bonus') as v),
-                          '{}')
+                          '{}'),
+    vote_bonus        = case when p_s ? 'vote_bonus' then coalesce(
+                          (select array_agg(v::int) from jsonb_array_elements_text(p_s->'vote_bonus') as v),
+                          '{}') else vote_bonus end
   where id = 1;
 end $$;
 
